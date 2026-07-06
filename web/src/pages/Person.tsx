@@ -4,7 +4,29 @@ import { api, Person, localDay } from "../lib/api";
 import { Masthead } from "../components/Masthead";
 import { ScoreDonut } from "../components/ScoreDonut";
 
-const h = (s: number) => `${(s / 3600).toFixed(1)}h`;
+// Humanize a duration in seconds into readable words for the stat cards/rows,
+// e.g. 360 -> "6 minutes", 4200 -> "1 hour and 10 minutes", 7200 -> "2 hours".
+const dur = (s: number) => {
+  const mins = Math.round(s / 60);
+  if (mins < 1) return s > 0 ? "under a minute" : "0 minutes";
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  const parts: string[] = [];
+  if (hrs) parts.push(`${hrs} hour${hrs === 1 ? "" : "s"}`);
+  if (rem) parts.push(`${rem} minute${rem === 1 ? "" : "s"}`);
+  return parts.join(" and ");
+};
+
+// Compact form for the dense, fixed-width breakdown cells, e.g. "10m", "1h 10m", "2h".
+const durc = (s: number) => {
+  const mins = Math.round(s / 60);
+  if (mins < 1) return s > 0 ? "<1m" : "0m";
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hrs && rem) return `${hrs}h ${rem}m`;
+  return hrs ? `${hrs}h` : `${rem}m`;
+};
+
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 const TL_COLORS = {
@@ -83,11 +105,11 @@ export function PersonPage() {
       <div className="card mt-4 flex flex-wrap gap-x-6 gap-y-1 text-[13px]">
         <span>On-task <b>{pct(ins.adherence)}</b></span>
         <span>Distraction <b>{pct(ins.distract_ratio)}</b></span>
-        <span>Meeting <b>{h(ins.meeting_s)}</b></span>
-        <span>Idle <b>{h(ins.idle_long_s)}</b></span>
+        <span>Meeting <b>{dur(ins.meeting_s)}</b></span>
+        <span>Idle <b>{dur(ins.idle_long_s)}</b></span>
         {data.breakdown[0] && (
           <span className="text-muted">
-            Top: {data.breakdown[0].category.replace(/_/g, " ")} ({(data.breakdown[0].secs / 3600).toFixed(1)}h)
+            Top: {data.breakdown[0].category.replace(/_/g, " ")} ({dur(data.breakdown[0].secs)})
           </span>
         )}
       </div>
@@ -98,9 +120,9 @@ export function PersonPage() {
           <Row label="Distraction" value={pct(ins.distract_ratio)} />
           <Row label="Focus quality" value={pct(ins.focus_quality)} />
           <Row label="Engagement (cursor+keys)" value={pct(ins.engagement)} note="context, not score" />
-          <Row label="Present" value={h(ins.present_s)} />
-          <Row label="Meeting" value={h(ins.meeting_s)} />
-          <Row label="Idle (long)" value={h(ins.idle_long_s)} />
+          <Row label="Present" value={dur(ins.present_s)} />
+          <Row label="Meeting" value={dur(ins.meeting_s)} />
+          <Row label="Idle (long)" value={dur(ins.idle_long_s)} />
         </div>
         <CategoryBreakdown key={day} breakdown={data.breakdown} onTask={data.on_task_set} />
       </div>
@@ -254,7 +276,7 @@ function CategoryBreakdown({
                 <span className="inline-block h-2 rounded"
                   style={{ width: `${Math.min(100, (c.secs / maxSecs) * 100)}%`, background: on ? "#D4AF37" : "#cfcfcf" }} />
               </span>
-              <b className="w-[46px] text-right">{h(c.secs)}</b>
+              <b className="w-[64px] text-right">{durc(c.secs)}</b>
             </button>
             {isOpen && (
               <div className="ml-7 mt-1 mb-2">
@@ -262,7 +284,7 @@ function CategoryBreakdown({
                   <div key={ch.label} className="flex items-center gap-2 text-[12px] text-muted py-0.5">
                     <span className="flex-1 truncate" title={ch.label}>{ch.label}</span>
                     <span className="text-[10px] px-1 rounded bg-[#eee]">{ch.kind}</span>
-                    <b className="w-[46px] text-right text-ink">{h(ch.secs)}</b>
+                    <b className="w-[64px] text-right text-ink">{durc(ch.secs)}</b>
                   </div>
                 ))}
               </div>
