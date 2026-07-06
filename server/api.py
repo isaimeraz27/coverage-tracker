@@ -343,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/v1/agent-config":
             if auth.verify_agent_token(self.conn, q.get("token", [""])[0]) is None:
                 return self._json(401, {"error": "invalid token"})
-            return self._json(200, db.work_hours(self.conn))
+            return self._json(200, db.agent_config(self.conn))
         # GET /setup is now a React route (served by the SPA fallback); the POST handler stays.
         if u.path == "/install.ps1":
             return self._serve_install(q)

@@ -58,6 +58,14 @@ class CoarseClass(str, Enum):
     IDLE = "idle"
 
 
+class CapturePolicy(str, Enum):
+    """Per-category screenshot eligibility (smart screenshots). Fail-closed: NEVER is the
+    default for every category, so an unclassified/unmatched foreground is never captured."""
+    NEVER = "never"        # customer-data / unknown / sensitive — no pixels, ever
+    ELIGIBLE = "eligible"  # low-PII distraction/general-web — the evidence we keep
+    BLUR = "blur"          # capturable but blurred on-device before ship
+
+
 # Fine category -> coarse class. Admin-editable at runtime via the `category`
 # table; this is the seed. `meeting` is coarse-neutral but the time ledger
 # treats it as present-and-excused (§3.5/§3.9).
@@ -171,6 +179,17 @@ CONFIG_DEFAULTS = {
     # with legal sign-off to re-enable later.
     "screenshots.enabled": False,
     "screenshots.interval_s": 600,
+    # smart-capture policy (§1 capture-decision engine). Category eligibility lives on the
+    # per-category capture_policy (see server/taxonomy.capture_rules); these are the shared
+    # thresholds/gates the server pushes to the agent over the agent-config channel.
+    "screenshots.mode": "off",               # off | triggered | triggered+backstop
+    "screenshots.cooldown_s": 300,           # min gap between shots (rate limit)
+    "screenshots.max_per_hour": 6,           # hard hourly cap
+    "screenshots.distraction_trigger_s": 90, # T1 sustained-distraction threshold
+    "screenshots.backstop_interval_s": 1200, # T3 active-backstop interval (off by default)
+    "screenshots.downscale_px": 1280,        # longest edge before encode
+    "screenshots.capture_meetings": False,   # never shoot during conferencing by default
+    "screenshots.blur_default": True,        # viewer blurs until an audited reveal
     # engagement (cursor + clicks) — secondary intensity signal, NOT part of the score
     "engagement.ref_input_per_min": 45,   # active-input rate treated as 100% engaged (heuristic, calibrate)
     "flag.low_engagement": 0.20,          # below this engagement_index -> informational note only

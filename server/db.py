@@ -56,7 +56,9 @@ CREATE TABLE IF NOT EXISTS app_user (
 -- §3.3 two-level category model (replaces the four-value CHECK)
 CREATE TABLE IF NOT EXISTS category (
   sub_category TEXT PRIMARY KEY,
-  coarse_class TEXT NOT NULL CHECK (coarse_class IN ('productive','neutral','distracting','idle'))
+  coarse_class TEXT NOT NULL CHECK (coarse_class IN ('productive','neutral','distracting','idle')),
+  -- smart-screenshot eligibility; fail-closed default. Also added to existing DBs via migration v6.
+  capture_policy TEXT NOT NULL DEFAULT 'never' CHECK (capture_policy IN ('never','eligible','blur'))
 );
 
 CREATE TABLE IF NOT EXISTS activity_event (
@@ -312,6 +314,43 @@ def work_hours(conn) -> dict:
         "poll_ms": int(get_setting(conn, "poll_ms", "5000")),
         "full_url": get_setting(conn, "full_url", "1") in ("1", "true", "True"),
     }
+
+
+def _setting_bool(conn, key: str) -> bool:
+    v = get_setting(conn, key, str(C.CONFIG_DEFAULTS.get(key, "")))
+    return str(v).lower() in ("1", "true")
+
+
+def _setting_int(conn, key: str) -> int:
+    return int(get_setting(conn, key, str(C.CONFIG_DEFAULTS.get(key, "0"))))
+
+
+def screenshot_config(conn) -> dict:
+    """Smart-screenshot capture config for the agent: the enable/mode/threshold gates plus the
+    flat capture_rules list (app/domain/url_path -> policy). Pushed to the agent over the same
+    agent-config channel as work_hours. Values fall back to C.CONFIG_DEFAULTS when unset, so a
+    fresh org is fully off (enabled=False, mode='off') by construction."""
+    from server import taxonomy  # lazy: avoid import cycle at module load
+    return {
+        "enabled": _setting_bool(conn, "screenshots.enabled"),
+        "mode": get_setting(conn, "screenshots.mode", C.CONFIG_DEFAULTS["screenshots.mode"]),
+        "cooldown_s": _setting_int(conn, "screenshots.cooldown_s"),
+        "max_per_hour": _setting_int(conn, "screenshots.max_per_hour"),
+        "distraction_trigger_s": _setting_int(conn, "screenshots.distraction_trigger_s"),
+        "backstop_interval_s": _setting_int(conn, "screenshots.backstop_interval_s"),
+        "downscale_px": _setting_int(conn, "screenshots.downscale_px"),
+        "capture_meetings": _setting_bool(conn, "screenshots.capture_meetings"),
+        "blur_default": _setting_bool(conn, "screenshots.blur_default"),
+        "capture_rules": taxonomy.capture_rules(conn),
+    }
+
+
+def agent_config(conn) -> dict:
+    """The full dashboard-controlled config the agent pulls: work-hours/poll (flat, unchanged
+    for backward compat) plus the nested `screenshots` smart-capture block."""
+    cfg = work_hours(conn)
+    cfg["screenshots"] = screenshot_config(conn)
+    return cfg
 
 
 def now_iso() -> str:
