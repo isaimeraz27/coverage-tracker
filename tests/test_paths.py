@@ -14,7 +14,8 @@ from agent import paths  # noqa: E402
 class TestPaths(unittest.TestCase):
     def test_source_mode_is_repo_root(self):
         self.assertFalse(getattr(sys, "frozen", False))
-        self.assertTrue(paths.install_dir().endswith("employee-tracker"))
+        # source mode resolves to the repo root (folder name agnostic — clones may rename it)
+        self.assertEqual(paths.install_dir(), ROOT)
         self.assertEqual(paths.data_path("config.json"),
                          os.path.join(paths.install_dir(), "config.json"))
 
