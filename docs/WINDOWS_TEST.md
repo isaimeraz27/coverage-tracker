@@ -102,3 +102,26 @@ a detected **new_business_quote** task.
 
 - Stop the agent: close the console, or `schtasks /Delete /TN CoverageAgent /F`.
 - **Stop the VM** (don't just disconnect) so billing stops.
+
+## Smart screenshots (manual, Windows-only)
+
+The capture *decision* logic, redaction, phash/dedup, PNG encode, ingest, storage, audited
+reveal, and the filmstrip are all unit/integration-tested off-Windows via `MockScreenshot`.
+Only the real GDI pixel grab (`agent/screenshot.py::WindowsScreenshot`) needs a real box.
+
+1. **Enable + policy (dashboard):** Settings → Screenshots → turn **on**; set a distraction
+   category (e.g. `social`) to **eligible**. Leave customer-data categories (`carrier_portal`,
+   `ams`, `rating`) at **never**. Host must be on an OS-encrypted volume (at-rest = host-level).
+2. **Drive it:** on the VM, stay on an eligible site past the trigger window
+   (`screenshots.distraction_trigger_s`, default 90s). Confirm on the person page's
+   **Screenshots** strip that a tile appears, tagged `distraction`.
+3. **Verify the grab:** reveal the tile (writes a `view_screenshot` audit row). Check it's the
+   **focused monitor**, downscaled, and that a `blur`-policy category is pixelated unreadable.
+   Note grab+encode time and memory — expect low-tens of ms and a transient few-MB spike
+   (capture is ≤ once per cooldown).
+4. **Confirm fail-closed:** browse a `never`/customer-data screen and a sensitive app
+   (banking/KeePass) — **no** tile should ever appear.
+
+**Deferred (not yet built — need a Windows box to test):** an `install.ps1` screenshot-specific
+consent line and a system-tray **capture indicator** that flashes on each shot (visible capture
+= trust). Tracked as the tail of Task 8 in the implementation plan.
