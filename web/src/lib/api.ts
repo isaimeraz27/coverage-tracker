@@ -216,6 +216,13 @@ export interface Category {
   coarse_class: string;
 }
 
+export interface ScreenshotMeta {
+  image_id: string;
+  taken_ts: string;
+  reason: string;
+  redacted: boolean;
+}
+
 export interface TaxonomyRule {
   id: number;
   match_type: "app" | "domain" | "url_path" | "title";
@@ -294,6 +301,16 @@ export const api = {
   overview: (day: string) => req<Overview>("GET", `/api/v1/overview?day=${encodeURIComponent(day)}`),
   person: (uid: number, day: string) =>
     req<Person>("GET", `/api/v1/person?uid=${uid}&day=${encodeURIComponent(day)}`),
+
+  screenshots: (uid: number, day: string) =>
+    req<{ screenshots: ScreenshotMeta[] }>(
+      "GET",
+      `/api/v1/screenshots?uid=${uid}&day=${encodeURIComponent(day)}`,
+    ),
+  // Path to the raw PNG bytes for a screenshot. Loading this URL is the *audited reveal* —
+  // the server writes a `view_screenshot` audit row every time the bytes are served — so only
+  // mount an <img> pointing here on an explicit user action, never on page load.
+  screenshotUrl: (image_id: string) => `/api/v1/screenshots/${encodeURIComponent(image_id)}`,
 
   getSettings: () => req<Settings>("GET", "/api/v1/settings"),
   putSettings: (b: Partial<Settings>) => req<Settings>("PUT", "/api/v1/settings", b),

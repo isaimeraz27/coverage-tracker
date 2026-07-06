@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { api, Person, localDay } from "../lib/api";
+import { api, Person, ScreenshotMeta, localDay } from "../lib/api";
 import { Masthead } from "../components/Masthead";
 import { ScoreDonut } from "../components/ScoreDonut";
 
@@ -101,6 +101,8 @@ export function PersonPage() {
       )}
 
       {data.timeline.hours.length > 0 && <HourlyTimeline tl={data.timeline} />}
+
+      <ScreenshotStrip uid={Number(uid)} day={day} />
 
       <div className="card mt-4 flex flex-wrap gap-x-6 gap-y-1 text-[13px]">
         <span>On-task <b>{pct(ins.adherence)}</b></span>
@@ -238,6 +240,85 @@ function Legend({ c, t }: { c: string; t: string }) {
     <span className="flex items-center gap-1">
       <span className="h-2 w-2 rounded-full" style={{ background: c }} /> {t}
     </span>
+  );
+}
+
+// Local wall-clock time (e.g. "2:14 PM") from an ISO/epoch-ish timestamp.
+const shotTime = (ts: string) => {
+  const d = new Date(ts);
+  return isNaN(d.getTime())
+    ? ts
+    : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+};
+
+// Filmstrip of screenshots captured at flagged moments. Each tile is LOCKED by default —
+// no <img> is mounted, so no bytes are requested — until the manager clicks Reveal. The
+// reveal mounts <img src={screenshotUrl(...)}>, whose GET is the server's audited view.
+function ScreenshotStrip({ uid, day }: { uid: number; day: string }) {
+  const [shots, setShots] = useState<ScreenshotMeta[] | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setShots(null);
+    api
+      .screenshots(uid, day)
+      .then((r) => live && setShots(r.screenshots))
+      .catch(() => live && setShots([])); // 403/empty → render nothing
+    return () => {
+      live = false;
+    };
+  }, [uid, day]);
+
+  if (!shots || shots.length === 0) return null;
+  const ordered = [...shots].sort((a, b) => a.taken_ts.localeCompare(b.taken_ts));
+
+  return (
+    <div className="card mt-4">
+      <h3 className="font-serif font-semibold">Screenshots</h3>
+      <div className="text-muted text-[12px] mb-2">
+        Captured at flagged moments · revealing is audited.
+      </div>
+      <div className="flex gap-3 overflow-x-auto pb-1">
+        {ordered.map((s) => (
+          <ScreenshotTile key={s.image_id} shot={s} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ScreenshotTile({ shot }: { shot: ScreenshotMeta }) {
+  const [revealed, setRevealed] = useState(false);
+  return (
+    <div className="w-40 shrink-0">
+      <div className="flex items-center justify-between text-[11px] mb-1">
+        <span className="font-semibold">{shotTime(shot.taken_ts)}</span>
+        <span className="px-1.5 py-0.5 rounded bg-danger/10 text-danger">{shot.reason}</span>
+      </div>
+      {revealed ? (
+        <>
+          <img
+            src={api.screenshotUrl(shot.image_id)}
+            alt={`Screenshot at ${shotTime(shot.taken_ts)}`}
+            className="w-full max-h-40 object-cover rounded border border-[#e5e5e5]"
+          />
+          <div className="text-muted text-[10px] mt-1">Reveal logged.</div>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setRevealed(true)}
+          className="w-full h-28 rounded border border-dashed border-[#cfcfcf] bg-[#f4f4f4]
+                     flex flex-col items-center justify-center gap-1 text-muted text-[12px]
+                     hover:bg-[#efefef] hover:text-ink"
+          title="Revealing this screenshot is recorded in the audit log"
+        >
+          <span className="text-lg leading-none">🔒</span>
+          <span className="font-semibold">Reveal</span>
+          <span className="text-[10px]">click to view · audited</span>
+        </button>
+      )}
+    </div>
   );
 }
 
