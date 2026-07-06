@@ -214,6 +214,7 @@ export interface Settings {
 export interface Category {
   sub_category: string;
   coarse_class: string;
+  capture_policy: string;
 }
 
 export interface ScreenshotMeta {
@@ -321,6 +322,9 @@ export const api = {
   updateRole: (id: number, b: { on_task_set?: string[]; target_score?: number | null }) =>
     req<{ ok: true }>("PUT", `/api/v1/admin/roles/${id}`, b),
   categories: () => req<{ categories: Category[] }>("GET", "/api/v1/admin/categories"),
+  setCategoryCapturePolicy: (sub_category: string, policy: string) =>
+    req<{ categories: Category[] }>("POST", "/api/v1/admin/category-capture-policy", { sub_category, policy }),
+  purgeNow: () => req<{ purged: Record<string, number> }>("POST", "/api/v1/admin/purge-now"),
 
   users: () => req<{ users: UserRow[] }>("GET", "/api/v1/admin/users"),
   updateUser: (id: number, b: { display_name?: string; role_fk?: number | null; tz?: string }) =>
