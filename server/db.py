@@ -328,6 +328,13 @@ def _setting_int(conn, key: str) -> int:
     return int(get_setting(conn, key, str(C.CONFIG_DEFAULTS.get(key, "0"))))
 
 
+def screenshots_enabled(conn) -> bool:
+    """Live read of the screenshots.enabled gate (coerced bool). This is what the ingest +
+    blob-store paths consult PER REQUEST so flipping the setting takes effect without a
+    server restart (the module constant api.SCREENSHOTS_ENABLED is frozen at import)."""
+    return _setting_bool(conn, "screenshots.enabled")
+
+
 def screenshot_config(conn) -> dict:
     """Smart-screenshot capture config for the agent: the enable/mode/threshold gates plus the
     flat capture_rules list (app/domain/url_path -> policy). Pushed to the agent over the same

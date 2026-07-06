@@ -8,8 +8,8 @@ ingest API and POST the blob to the blob endpoint on a live server, asserting a
 single ``screenshot`` row + a stored blob file land. Also covers the dedup drop
 (same frame twice -> second ``maybe_capture`` returns None) and the enable gate.
 
-Screenshots are DORMANT by default (``api.SCREENSHOTS_ENABLED`` False); this test
-monkeypatches it True for the duration and restores it in tearDown.
+Screenshots are DORMANT by default (``screenshots.enabled`` False); this test enables
+them via the setting (the live gate the server now reads per request) for the duration.
 """
 import os
 import sys
@@ -53,13 +53,13 @@ def _sc_cfg(enabled=True, rules=None, **over):
 
 class TestScreenshotE2E(unittest.TestCase):
     def setUp(self):
-        self._prev_enabled = api.SCREENSHOTS_ENABLED
-        api.SCREENSHOTS_ENABLED = True
-
         fd, self.path = tempfile.mkstemp(suffix=".db")
         os.close(fd)
         pre = db.connect(self.path)
         db.init_db(pre)
+        # Enable capture ingest via the LIVE setting the server reads per request (the module
+        # constant api.SCREENSHOTS_ENABLED is no longer the gate — see db.screenshots_enabled).
+        db.set_setting(pre, "screenshots.enabled", "1")
         self.code = auth.issue_enrollment_code(pre, "ws-shot-01")
         pre.close()
 
@@ -75,7 +75,6 @@ class TestScreenshotE2E(unittest.TestCase):
         self.srv.shutdown()
         self.srv.server_close()
         os.unlink(self.path)
-        api.SCREENSHOTS_ENABLED = self._prev_enabled
 
     def _count_shots(self):
         with self.srv.lock:

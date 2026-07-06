@@ -423,10 +423,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"roles": out})
         if path == "/api/v1/admin/categories":
             cats = self.conn.execute(
-                "SELECT sub_category, coarse_class FROM category ORDER BY coarse_class, sub_category"
-            ).fetchall()
+                "SELECT sub_category, coarse_class, capture_policy FROM category "
+                "ORDER BY coarse_class, sub_category").fetchall()
             return self._json(200, {"categories": [
-                {"sub_category": c["sub_category"], "coarse_class": c["coarse_class"]} for c in cats]})
+                {"sub_category": c["sub_category"], "coarse_class": c["coarse_class"],
+                 "capture_policy": c["capture_policy"]} for c in cats]})
         if path == "/api/v1/admin/users":
             rows = self.conn.execute(
                 "SELECT au.id, au.username, au.display_name, au.tz, au.role_fk, "
@@ -580,7 +581,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         d = self._json_body()
         allowed = {"work_start", "work_end", "work_days", "poll_ms", "org_name",
-                   "enroll_password", "mode", "disclosure_text"}
+                   "enroll_password", "mode", "disclosure_text",
+                   # smart-screenshot config (§6). Stored as strings; db.screenshot_config
+                   # coerces them to bool/int and the agent picks them up on its next poll.
+                   "screenshots.enabled", "screenshots.mode", "screenshots.cooldown_s",
+                   "screenshots.max_per_hour", "screenshots.distraction_trigger_s",
+                   "screenshots.capture_meetings", "screenshots.blur_default"}
         for k, v in d.items():
             if k not in allowed:
                 continue
@@ -689,7 +695,35 @@ class Handler(BaseHTTPRequestHandler):
                 "fallback": sub is None})
         if path == "/api/v1/admin/workflow-templates":
             return self._save_workflow_template(d, mgr)
+        if path == "/api/v1/admin/category-capture-policy":
+            return self._set_category_capture_policy(d, mgr)
+        if path == "/api/v1/admin/purge-now":
+            counts = db.purge_expired(self.conn)
+            db.audit(self.conn, mgr.get("id"), "retention.purge_now", None, str(counts))
+            return self._json(200, {"purged": counts})
         return self._json(404, {"error": "not found"})
+
+    def _set_category_capture_policy(self, d, mgr):
+        """Set one category's smart-screenshot capture_policy (never|eligible|blur). Admin +
+        session gated by the caller. Auto-registers the sub_category if unknown (default
+        neutral), so a policy can be set on a category that only exists as a taxonomy target.
+        Returns the refreshed categories list."""
+        sub = (d.get("sub_category") or "").strip()
+        policy = (d.get("policy") or "").strip()
+        valid = {p.value for p in C.CapturePolicy}
+        if not sub or policy not in valid:
+            return self._json(400, {"error": f"policy must be one of {sorted(valid)}"})
+        self.conn.execute("INSERT OR IGNORE INTO category(sub_category, coarse_class) VALUES (?,?)",
+                          (sub, db.coarse_for(self.conn, sub)))
+        self.conn.execute("UPDATE category SET capture_policy=? WHERE sub_category=?", (policy, sub))
+        self.conn.commit()
+        db.audit(self.conn, mgr.get("id"), "config.capture_policy", None, f"{sub}->{policy}")
+        cats = self.conn.execute(
+            "SELECT sub_category, coarse_class, capture_policy FROM category "
+            "ORDER BY coarse_class, sub_category").fetchall()
+        return self._json(200, {"categories": [
+            {"sub_category": c["sub_category"], "coarse_class": c["coarse_class"],
+             "capture_policy": c["capture_policy"]} for c in cats]})
 
     def _save_taxonomy_rule(self, d, mgr, rule_id=None):
         mt = d.get("match_type")
@@ -869,8 +903,11 @@ class Handler(BaseHTTPRequestHandler):
                 cur.execute("UPDATE machine SET clock_skew_s=? WHERE id=?", (ev["clock_skew_s"], machine_fk))
             return True
         if kind == C.EventKind.SCREENSHOT.value:
-            if not SCREENSHOTS_ENABLED:
-                return False                      # dormant capability — drop silently
+            # Dynamic gate (§6): read screenshots.enabled from settings PER REQUEST so an
+            # admin can enable/disable capture ingest without restarting the server. The
+            # frozen module constant only sets the initial default in a fresh DB.
+            if not db.screenshots_enabled(self.conn):
+                return False                      # capture disabled — drop silently
             r = cur.execute(
                 "INSERT OR IGNORE INTO screenshot(machine_fk,user_fk,image_id,taken_ts,monitor,width,height,phash,redacted,reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (machine_fk, user_fk, ev.get("image_id"), ts, ev.get("monitor"), ev.get("width"),
@@ -880,8 +917,9 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _screenshot(self):
-        # DORMANT capability — disabled by default. Re-enable per-role w/ legal sign-off.
-        if not SCREENSHOTS_ENABLED:
+        # Blob store for a shipped SCREENSHOT. Gated by the LIVE screenshots.enabled setting
+        # (§6 dynamic gate) so it tracks the ingest toggle without a restart.
+        if not db.screenshots_enabled(self.conn):
             return self._json(403, {"error": "screenshots disabled"})
         q = parse_qs(urlparse(self.path).query)
         token = q.get("token", [""])[0]
