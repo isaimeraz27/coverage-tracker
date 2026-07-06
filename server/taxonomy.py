@@ -103,13 +103,12 @@ def capture_rules(conn):
 def resolve_capture_policy(app, domain, url, rules):
     """Pure: return the capture_policy of the first matching rule, or 'never' if none match.
 
-    Fail-closed — an unknown/unmatched foreground is never eligible. `rules` is the list from
-    capture_rules(conn); match uses the same match_rule() semantics as categorization.
+    Fail-closed — an unknown/unmatched foreground is never eligible. DELEGATES to the shared
+    matcher in shared.contracts so the agent (which must not import server/) and the server
+    resolve capture policy with one identical implementation. `rules` is the list from
+    capture_rules(conn).
     """
-    for r in rules:
-        if match_rule(r, app, domain, url):
-            return r.get("policy") or C.CapturePolicy.NEVER.value
-    return C.CapturePolicy.NEVER.value
+    return C.resolve_capture_policy(app, domain, url, rules)
 
 
 def categorize_server(conn, rules, app, domain, url):

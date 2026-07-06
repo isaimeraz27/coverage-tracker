@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import re
 import uuid
+import fnmatch
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 from typing import Optional
+from urllib.parse import urlsplit
 
 SCHEMA_VERSION = "1.0.0"
 
@@ -260,6 +262,70 @@ def registrable_domain(url_or_host: str) -> Optional[str]:
     if len(parts) >= 2:
         return ".".join(parts[-2:])
     return s or None
+
+
+# --------------------------------------------------------------------------- #
+# Shared capture-rule matcher (smart screenshots). PORTED from the server's
+# taxonomy.match_rule so the AGENT can resolve a foreground's capture policy
+# WITHOUT importing anything under server/. server/taxonomy.resolve_capture_policy
+# delegates here to keep one implementation. `title` matching is intentionally
+# unsupported on the agent (titles are best-effort / retention-nulled); a rule of
+# that type never matches here. Fail-closed: no match -> CapturePolicy.NEVER.
+# --------------------------------------------------------------------------- #
+
+def _host_and_path(domain: Optional[str], url: Optional[str]) -> tuple[str, str]:
+    """Return (host, 'host/path') lowercased for matching. Prefers the full url;
+    falls back to the domain when no url is present (mirrors taxonomy._host_and_path)."""
+    raw = (url or domain or "").strip()
+    if not raw:
+        return "", ""
+    if "://" not in raw:
+        raw = "http://" + raw  # let urlsplit find the host
+    parts = urlsplit(raw)
+    host = (parts.netloc or "").lower().split("@")[-1].split(":")[0]
+    path = (parts.path or "").rstrip("/")
+    return host, host + path
+
+
+def match_capture_rule(rule: dict, app: Optional[str], domain: Optional[str],
+                       url: Optional[str]) -> bool:
+    """Does one capture rule match this foreground? `rule` is {match_type, pattern, ...}.
+
+    Same app/domain/url_path semantics as taxonomy.match_rule; `title` unsupported."""
+    mt = rule["match_type"]
+    pat = (rule.get("pattern") or "").lower()
+    if mt == "app":
+        proc = (app or "").lower()
+        if proc.endswith(".exe"):
+            proc = proc[:-4]
+        return proc == pat
+    host, hp = _host_and_path(domain, url)
+    if mt == "domain":
+        return bool(host) and (host == pat or host.endswith("." + pat))
+    if mt == "url_path":
+        # glob over host+path; the pattern carries its own host. Subdomain-tolerant so
+        # admins needn't enumerate every subdomain.
+        if not hp:
+            return False
+        if fnmatch.fnmatchcase(hp, pat):
+            return True
+        if not pat.startswith("*"):
+            return fnmatch.fnmatchcase(hp, "*." + pat) or fnmatch.fnmatchcase(hp, "*" + pat)
+        return False
+    # "title" (and any unknown match_type) never matches on the agent
+    return False
+
+
+def resolve_capture_policy(app: Optional[str], domain: Optional[str], url: Optional[str],
+                           rules: list) -> str:
+    """Pure: capture_policy of the FIRST matching rule, or 'never' if none match.
+
+    Fail-closed — an unknown/unmatched foreground is never eligible. `rules` is the
+    pre-sorted list from server.taxonomy.capture_rules(conn); first match wins."""
+    for r in rules:
+        if match_capture_rule(r, app, domain, url):
+            return r.get("policy") or CapturePolicy.NEVER.value
+    return CapturePolicy.NEVER.value
 
 
 # --------------------------------------------------------------------------- #
