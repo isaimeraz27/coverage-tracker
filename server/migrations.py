@@ -90,6 +90,11 @@ MIGRATIONS = [
         ("category", "capture_policy",
          "ALTER TABLE category ADD COLUMN capture_policy TEXT NOT NULL DEFAULT 'never'"),
     ]),
+    # v7 — per-screenshot capture reason (smart screenshots §4/§5). Nullable so pre-v7 rows
+    # (and any ingest that omits it) converge cleanly; the viewer labels each shot by reason.
+    (7, "screenshot_reason", [
+        ("screenshot", "reason", "ALTER TABLE screenshot ADD COLUMN reason TEXT"),
+    ]),
 ]
 # NOTE: the `mode` / `first_run_complete` settings keys are not DDL — they are seeded as
 # rows by db.SETTINGS_DEFAULTS in db.init_db, so they need no migration here.

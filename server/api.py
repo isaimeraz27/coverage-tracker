@@ -381,6 +381,15 @@ class Handler(BaseHTTPRequestHandler):
                                     "timeline": timeline, "on_task_set": sorted(on_task),
                                     "breakdown": breakdown})
 
+        # Screenshot reads (spec §4/§5). Order matters: the trailing-segment blob route is
+        # checked BEFORE the bare list route, and both sit ahead of the SPA fallback so a
+        # missing image_id yields a JSON 404, never the shell. Independent of the
+        # SCREENSHOTS_ENABLED capture toggle — you must be able to review history either way.
+        if u.path.startswith("/api/v1/screenshots/"):   # /<image_id> -> audited blob reveal
+            return self._screenshot_blob(u.path[len("/api/v1/screenshots/"):])
+        if u.path == "/api/v1/screenshots":             # ?uid&day -> metadata list (no audit)
+            return self._screenshot_list(q)
+
         if u.path == "/api/v1/settings":
             if not self._require_admin():
                 return
@@ -863,9 +872,10 @@ class Handler(BaseHTTPRequestHandler):
             if not SCREENSHOTS_ENABLED:
                 return False                      # dormant capability — drop silently
             r = cur.execute(
-                "INSERT OR IGNORE INTO screenshot(machine_fk,user_fk,image_id,taken_ts,monitor,width,height,phash,redacted) VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO screenshot(machine_fk,user_fk,image_id,taken_ts,monitor,width,height,phash,redacted,reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (machine_fk, user_fk, ev.get("image_id"), ts, ev.get("monitor"), ev.get("width"),
-                 ev.get("height"), ev.get("phash"), 1 if ev.get("redacted", True) else 0))
+                 ev.get("height"), ev.get("phash"), 1 if ev.get("redacted", True) else 0,
+                 ev.get("reason")))
             return r.rowcount > 0
         return False
 
@@ -890,6 +900,53 @@ class Handler(BaseHTTPRequestHandler):
     def _can_see(self, mgr, uid) -> bool:
         vis = auth.visible_user_ids(self.conn, mgr)
         return vis is None or uid in vis
+
+    # -- screenshot reads (§4/§5) ------------------------------------------ #
+    def _screenshot_list(self, q):
+        """GET /api/v1/screenshots?uid&day -> metadata list for that user+day (ordered by
+        taken_ts). Session-gated + RBAC-scoped. Metadata only (no pixels) -> NO audit row,
+        matching how other metadata reads work."""
+        mgr = self._session()
+        if not mgr:
+            return self._json(401, {"error": "not authenticated"})
+        uid = int(q.get("uid", ["0"])[0])
+        day = q.get("day", [dt.date.today().isoformat()])[0]
+        if not self._can_see(mgr, uid):
+            return self._json(403, {"error": "forbidden"})
+        rows = self.conn.execute(
+            "SELECT image_id, taken_ts, reason, redacted FROM screenshot "
+            "WHERE user_fk=? AND substr(taken_ts,1,10)=? ORDER BY taken_ts",
+            (uid, day)).fetchall()
+        return self._json(200, {"screenshots": [dict(r) for r in rows]})
+
+    def _screenshot_blob(self, image_id):
+        """GET /api/v1/screenshots/<image_id> -> the audited reveal. Session-gated; RBAC on
+        the row's owner; 404 if the row or its stored file is missing. Streams the PNG bytes
+        directly (status+headers+body, like the static path) and writes exactly ONE audit row
+        per successful reveal."""
+        mgr = self._session()
+        if not mgr:
+            return self._json(401, {"error": "not authenticated"})
+        row = self.conn.execute(
+            "SELECT user_fk, stored_path FROM screenshot WHERE image_id=?", (image_id,)).fetchone()
+        if not row:
+            return self._json(404, {"error": "no such screenshot"})
+        user_fk = row["user_fk"]
+        if not self._can_see(mgr, user_fk):
+            return self._json(403, {"error": "forbidden"})   # no audit row on a blocked reveal
+        path = row["stored_path"]
+        if not path or not os.path.isfile(path):
+            return self._json(404, {"error": "blob missing"})
+        with open(path, "rb") as fh:
+            data = fh.read()
+        # One audit row per successful reveal (§4 audit-on-view), committed before streaming.
+        db.audit(self.conn, mgr.get("id"), "view_screenshot", user_fk, image_id)
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")   # revealed pixels — never cache
+        self.end_headers()
+        self.wfile.write(data)
 
     def _overview_data(self, mgr, day):
         vis = auth.visible_user_ids(self.conn, mgr)

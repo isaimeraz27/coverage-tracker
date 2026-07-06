@@ -105,7 +105,10 @@ CREATE TABLE IF NOT EXISTS screenshot (
   phash         TEXT,
   redacted      INTEGER NOT NULL DEFAULT 1,
   stored_path   TEXT,
-  encrypted     INTEGER NOT NULL DEFAULT 1
+  encrypted     INTEGER NOT NULL DEFAULT 1,
+  -- why this shot was captured (CaptureReason: distraction/workflow/backstop); labels the
+  -- filmstrip in the viewer. Also added to existing DBs via migration v7.
+  reason        TEXT
 );
 
 CREATE TABLE IF NOT EXISTS agent_health (

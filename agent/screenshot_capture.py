@@ -121,6 +121,7 @@ def maybe_capture(*, runtime: CaptureRuntime, sc_cfg: dict, app: Optional[str],
         height=frame.height,
         phash=ph,
         redacted=True,
+        reason=decision.reason.value,   # why this shot exists (labels the viewer filmstrip)
     )
 
     # Commit runtime updates only now that a frame is actually kept.

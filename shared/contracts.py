@@ -372,6 +372,7 @@ class ScreenshotEvent:  # DORMANT — not produced by the default agent (see api
     height: int = 0
     phash: str = ""
     redacted: bool = True
+    reason: str = ""            # CaptureReason (distraction/workflow/backstop) — labels the shot
 
 
 @dataclass
