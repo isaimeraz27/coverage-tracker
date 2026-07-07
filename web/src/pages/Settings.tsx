@@ -203,6 +203,15 @@ function ScreenshotsCard({ s, save }: { s: S; save: (patch: Partial<S>) => Promi
         </button>
       </div>
 
+      {on && s["screenshots.host_encrypted"] !== "1" && (
+        <div className="bg-danger/10 border border-danger text-danger rounded px-3 py-2 text-[13px] mb-3">
+          <b>⚠ Capture is blocked:</b> this host isn&rsquo;t attested as encrypted. Screenshots stay
+          OFF until the server is deployed on an OS-encrypted volume and started with{" "}
+          <code className="font-mono">TRACKER_SCREENSHOTS_HOST_ENCRYPTED=1</code>. The setting is
+          saved, but no screenshots will be captured or stored until then.
+        </div>
+      )}
+
       {on && (
         <>
           <div className="grid grid-cols-3 gap-2 mb-3">
