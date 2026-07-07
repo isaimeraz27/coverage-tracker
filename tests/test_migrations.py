@@ -19,19 +19,22 @@ class TestMigrations(unittest.TestCase):
     def setUp(self):
         fd, self.path = tempfile.mkstemp(suffix=".db")
         os.close(fd)
+        self.conn = None
 
     def tearDown(self):
+        if self.conn is not None:
+            self.conn.close()   # release the handle so Windows can unlink the temp DB
         os.unlink(self.path)
 
     def test_fresh_db_reaches_latest(self):
-        conn = db.connect(self.path)
+        conn = self.conn = db.connect(self.path)
         db.init_db(conn)
         self.assertEqual(migrations.current_version(conn), migrations.LATEST)
         self.assertTrue({"target_score", "calibrated_ts"} <= _cols(conn, "role"))
         self.assertTrue({"display_name", "created_ts"} <= _cols(conn, "manager"))
 
     def test_idempotent(self):
-        conn = db.connect(self.path)
+        conn = self.conn = db.connect(self.path)
         db.init_db(conn)
         self.assertEqual(migrations.apply_pending(conn), [])  # already at latest → no-op
         # running init_db again must not raise or duplicate
@@ -41,7 +44,7 @@ class TestMigrations(unittest.TestCase):
     def test_upgrade_from_old_db(self):
         # A DB created before schema_migrations existed, already carrying target_score but
         # missing calibrated_ts — the guard must add only what's missing, no duplicate/error.
-        conn = sqlite3.connect(self.path)
+        conn = self.conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         conn.execute("CREATE TABLE role (id INTEGER PRIMARY KEY, name TEXT UNIQUE, target_score REAL)")
         conn.execute("CREATE TABLE manager (id INTEGER PRIMARY KEY, username TEXT, pw_hash TEXT, pw_salt TEXT, role TEXT)")

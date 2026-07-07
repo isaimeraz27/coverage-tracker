@@ -1243,13 +1243,32 @@ def _purge_scheduler(server) -> None:
         time.sleep(PURGE_INTERVAL_S)
 
 
+class _TrackerServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that also closes its shared sqlite connection on ``server_close``.
+
+    Without this the DB handle stays open after the server stops; on Windows that keeps a
+    lock on the file, so any caller (notably the tests) that deletes the DB right after
+    ``server_close()`` hits ``PermissionError: WinError 32``. POSIX tolerates unlinking an
+    open file, which is why this only ever bit on the Windows CI runner.
+    """
+
+    def server_close(self):
+        super().server_close()
+        conn = getattr(self, "conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def make_server(port: int, db_path: str) -> ThreadingHTTPServer:
     if NO_AUTH:
         print("WARNING: authentication is DISABLED (TRACKER_NO_AUTH=1) — never use this in production",
               file=sys.stderr, flush=True)
     conn = db.connect(db_path, check_same_thread=False)
     db.init_db(conn)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv = _TrackerServer(("127.0.0.1", port), Handler)
     srv.conn = conn          # type: ignore[attr-defined]
     srv.lock = threading.Lock()  # serialize the shared sqlite conn (§ low volume, <=10 agents)
     threading.Thread(target=_purge_scheduler, args=(srv,), daemon=True).start()

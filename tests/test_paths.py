@@ -25,9 +25,12 @@ class TestPaths(unittest.TestCase):
             sys.frozen = True
             fake = os.path.join(os.sep, "fake", "CoverageAgent", "coverage-agent.exe")
             sys.executable = fake
-            self.assertEqual(paths.install_dir(), os.path.dirname(fake))
+            # install_dir() applies os.path.abspath, which on Windows prepends the current
+            # drive to a drive-less fake path — so compare against the same abspath.
+            exe_dir = os.path.dirname(os.path.abspath(fake))
+            self.assertEqual(paths.install_dir(), exe_dir)
             self.assertEqual(paths.data_path("agent_token.txt"),
-                             os.path.join(os.path.dirname(fake), "agent_token.txt"))
+                             os.path.join(exe_dir, "agent_token.txt"))
         finally:
             sys.executable = real_exe          # restore — must not leak
             if hasattr(sys, "frozen"):
