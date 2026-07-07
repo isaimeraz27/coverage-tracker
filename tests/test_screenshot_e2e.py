@@ -63,6 +63,12 @@ class TestScreenshotE2E(unittest.TestCase):
         self.code = auth.issue_enrollment_code(pre, "ws-shot-01")
         pre.close()
 
+        # The effective capture/store gate is (screenshots.enabled AND host-encryption
+        # attested). This end-to-end persist test needs capture to actually run, so attest the
+        # host here and restore in tearDown (try/finally-style) so the env never leaks.
+        self._prev_host_env = os.environ.get("TRACKER_SCREENSHOTS_HOST_ENCRYPTED")
+        os.environ["TRACKER_SCREENSHOTS_HOST_ENCRYPTED"] = "1"
+
         self.srv = api.make_server(0, self.path)
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -75,6 +81,11 @@ class TestScreenshotE2E(unittest.TestCase):
         self.srv.shutdown()
         self.srv.server_close()
         os.unlink(self.path)
+        # restore the host-encryption env exactly as it was (never leak to other tests)
+        if self._prev_host_env is None:
+            os.environ.pop("TRACKER_SCREENSHOTS_HOST_ENCRYPTED", None)
+        else:
+            os.environ["TRACKER_SCREENSHOTS_HOST_ENCRYPTED"] = self._prev_host_env
 
     def _count_shots(self):
         with self.srv.lock:

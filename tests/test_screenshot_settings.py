@@ -142,10 +142,21 @@ class TestScreenshotSettings(unittest.TestCase):
         st, _ = self._req(op, "PUT", "/api/v1/settings", {"screenshots.enabled": "1"})
         self.assertEqual(st, 200)
 
-        # now the same ingest INSERTS a row — proves the gate reads settings live
-        res = self._ingest_screenshot("shot-enabled")
-        self.assertEqual(res.get("accepted", 0), 1)
-        self.assertEqual(self._shot_count("shot-enabled"), 1)
+        # The effective gate is (screenshots.enabled AND host-encryption attested). This test
+        # exercises the SETTING half, so attest the host for the insert; try/finally so the env
+        # never leaks to other tests (_host_screenshots_ok reads os.environ at call time).
+        prev = os.environ.get("TRACKER_SCREENSHOTS_HOST_ENCRYPTED")
+        os.environ["TRACKER_SCREENSHOTS_HOST_ENCRYPTED"] = "1"
+        try:
+            # now the same ingest INSERTS a row — proves the gate reads settings live
+            res = self._ingest_screenshot("shot-enabled")
+            self.assertEqual(res.get("accepted", 0), 1)
+            self.assertEqual(self._shot_count("shot-enabled"), 1)
+        finally:
+            if prev is None:
+                os.environ.pop("TRACKER_SCREENSHOTS_HOST_ENCRYPTED", None)
+            else:
+                os.environ["TRACKER_SCREENSHOTS_HOST_ENCRYPTED"] = prev
 
     # -- 3. per-category capture policy ------------------------------------ #
     def test_category_capture_policy_sets_and_flows_to_capture_rules(self):

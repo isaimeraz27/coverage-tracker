@@ -73,6 +73,9 @@ $Disc = Invoke-RestMethod -Uri "$Server/api/v1/disclosure"
 # -Object forces the text to be a positional value (a disclosure starting with '-' would
 # otherwise be parsed as a Write-Host switch). ASCII-only punctuation below for old code pages.
 Write-Host -Object $Disc.text
+# When the server reports screenshots are LIVE (setting on AND host attested), the disclosure
+# above is extended with an explicit screenshot-capture note so 'I agree' also consents to it.
+if ($Disc.screenshots) { Write-Host "" ; Write-Host "NOTE: this installation includes periodic SCREENSHOT capture during flagged activity (never on customer-data screens; blurred by default, access is audited). Typing 'I agree' also consents to screenshot capture." }
 Write-Host ''
 $Consent = Read-Host "Type 'I agree' to acknowledge and continue (anything else cancels)"
 if ($Consent.Trim() -cne 'I agree') {
@@ -104,6 +107,15 @@ AUTO_PROVISION_MACHINES = False  # §3.1 unknown machine rejected by default
 # DORMANT capability — single source of truth is the documented config key (off by default).
 # Re-enable per-role only with legal sign-off.
 SCREENSHOTS_ENABLED = bool(C.CONFIG_DEFAULTS.get("screenshots.enabled", False))
+
+
+def _host_screenshots_ok() -> bool:
+    """Deploy-time host-encryption attestation. Screenshot blobs are stored plaintext, so
+    at-rest protection relies on an OS-encrypted volume; the operator must attest that by
+    setting TRACKER_SCREENSHOTS_HOST_ENCRYPTED at deploy time. Read from os.environ at CALL
+    time (not frozen at import) so it can't be flipped from the dashboard and so tests can
+    monkeypatch it. This is ANDed with the screenshots.enabled setting to form the live gate."""
+    return os.environ.get("TRACKER_SCREENSHOTS_HOST_ENCRYPTED", "").strip().lower() in ("1", "true", "yes")
 
 
 def _now() -> float:
@@ -261,6 +273,14 @@ class Handler(BaseHTTPRequestHandler):
         proto = self.headers.get("X-Forwarded-Proto", "http")  # set by the TLS proxy in prod
         return f"{proto}://{host}"
 
+    def _screenshots_live(self) -> bool:
+        """Effective capture/store gate: the dashboard toggle AND the host-encryption
+        attestation. Both must hold, so enabling capture in production needs a deliberate
+        deploy-time flag (TRACKER_SCREENSHOTS_HOST_ENCRYPTED) — not just the settings toggle.
+        NOTE: this gates WRITE paths (ingest + blob store) only; the read endpoints stay open
+        so history remains reviewable even when capture is off/unattested."""
+        return db.screenshots_enabled(self.conn) and _host_screenshots_ok()
+
     def log_message(self, *a):  # quieter
         pass
 
@@ -329,6 +349,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {
                 "version": int(db.get_setting(self.conn, "disclosure_version", "1")),
                 "text": db.get_setting(self.conn, "disclosure_text", ""),
+                # Effective (setting AND host-attested) — the installer shows an extra
+                # screenshot-consent note only when capture will actually run.
+                "screenshots": self._screenshots_live(),
             })
         if u.path == "/api/v1/me":
             mgr = self._session()
@@ -343,7 +366,13 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/v1/agent-config":
             if auth.verify_agent_token(self.conn, q.get("token", [""])[0]) is None:
                 return self._json(401, {"error": "invalid token"})
-            return self._json(200, db.agent_config(self.conn))
+            cfg = db.agent_config(self.conn)
+            # Host-encryption attestation also gates what the agent is TOLD to do: on an
+            # un-attested host the agent never even captures (enabled forced False), so no
+            # plaintext blob is ever produced. The dashboard setting alone is not sufficient.
+            if "screenshots" in cfg:
+                cfg["screenshots"]["enabled"] = bool(cfg["screenshots"]["enabled"]) and _host_screenshots_ok()
+            return self._json(200, cfg)
         # GET /setup is now a React route (served by the SPA fallback); the POST handler stays.
         if u.path == "/install.ps1":
             return self._serve_install(q)
@@ -393,7 +422,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/v1/settings":
             if not self._require_admin():
                 return
-            return self._json(200, db.all_settings(self.conn))
+            settings = db.all_settings(self.conn)
+            # Runtime fact, NOT persisted: surface the deploy-time host-encryption attestation
+            # so the dashboard can warn that capture won't actually run until the host is
+            # attested — even if the screenshots.enabled toggle is on.
+            settings["screenshots.host_encrypted"] = "1" if _host_screenshots_ok() else "0"
+            return self._json(200, settings)
 
         if u.path.startswith("/api/v1/admin/"):
             return self._admin_get(u, q, self._session() or {})
@@ -905,9 +939,11 @@ class Handler(BaseHTTPRequestHandler):
         if kind == C.EventKind.SCREENSHOT.value:
             # Dynamic gate (§6): read screenshots.enabled from settings PER REQUEST so an
             # admin can enable/disable capture ingest without restarting the server. The
-            # frozen module constant only sets the initial default in a fresh DB.
-            if not db.screenshots_enabled(self.conn):
-                return False                      # capture disabled — drop silently
+            # frozen module constant only sets the initial default in a fresh DB. The gate is
+            # ANDed with the host-encryption attestation (_screenshots_live) so an un-attested
+            # host drops capture even when the setting is on.
+            if not self._screenshots_live():
+                return False                      # capture disabled/un-attested — drop silently
             r = cur.execute(
                 "INSERT OR IGNORE INTO screenshot(machine_fk,user_fk,image_id,taken_ts,monitor,width,height,phash,redacted,reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (machine_fk, user_fk, ev.get("image_id"), ts, ev.get("monitor"), ev.get("width"),
@@ -917,9 +953,10 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _screenshot(self):
-        # Blob store for a shipped SCREENSHOT. Gated by the LIVE screenshots.enabled setting
-        # (§6 dynamic gate) so it tracks the ingest toggle without a restart.
-        if not db.screenshots_enabled(self.conn):
+        # Blob store for a shipped SCREENSHOT. Gated by the LIVE effective gate (§6 dynamic
+        # setting AND host-encryption attestation) so it tracks the ingest toggle without a
+        # restart and refuses to store plaintext blobs on an un-attested host.
+        if not self._screenshots_live():
             return self._json(403, {"error": "screenshots disabled"})
         q = parse_qs(urlparse(self.path).query)
         token = q.get("token", [""])[0]
