@@ -130,11 +130,26 @@ class WindowsScreenshot(Screenshot):  # pragma: no cover - Windows-only runtime 
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 
+        # Make this process DPI-aware BEFORE any DC/metrics work, so captures on scaled
+        # displays (125-150%, common on laptops) come back at PHYSICAL resolution rather
+        # than a virtualized/clipped size.
+        try:
+            ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)   # PROCESS_PER_MONITOR_DPI_AWARE
+        except Exception:
+            try:
+                self.user32.SetProcessDPIAware()                # legacy: system-DPI aware
+            except Exception:
+                pass
+
         u, g, w = self.user32, self.gdi32, wintypes
         # Explicit signatures so HWND/HDC/HANDLE stay pointer-sized on 64-bit (the same
         # correctness fix WindowsCapture applies).
         u.GetForegroundWindow.restype = w.HWND
         u.GetForegroundWindow.argtypes = []
+        u.MonitorFromWindow.restype = w.HANDLE
+        u.MonitorFromWindow.argtypes = [w.HWND, w.DWORD]
+        u.GetMonitorInfoW.restype = w.BOOL
+        u.GetMonitorInfoW.argtypes = [w.HANDLE, ctypes.c_void_p]
         u.GetDC.restype = w.HDC
         u.GetDC.argtypes = [w.HWND]
         u.ReleaseDC.restype = ctypes.c_int
@@ -161,61 +176,75 @@ class WindowsScreenshot(Screenshot):  # pragma: no cover - Windows-only runtime 
 
     def grab(self) -> Optional[Frame]:
         import ctypes
-        u, g, ct = self.user32, self.gdi32, ctypes
+        u, g, ct, w = self.user32, self.gdi32, ctypes, self.wt
         SRCCOPY = 0x00CC0020
-        # Focused-monitor region. GetSystemMetrics(SM_XVIRTUALSCREEN/CXSCREEN) gives the
-        # primary display; the focused-monitor refinement (MonitorFromWindow +
-        # GetMonitorInfo) is validated on Windows — see docs/WINDOWS_TEST.md.
-        SM_CXSCREEN, SM_CYSCREEN = 0, 1
+        MONITOR_DEFAULTTONEAREST = 2
         screen_dc = mem_dc = bmp = None
         try:
-            width = u.GetSystemMetrics(SM_CXSCREEN)
-            height = u.GetSystemMetrics(SM_CYSCREEN)
+            class RECT(ct.Structure):
+                _fields_ = [("left", w.LONG), ("top", w.LONG),
+                            ("right", w.LONG), ("bottom", w.LONG)]
+
+            class MONITORINFO(ct.Structure):
+                _fields_ = [("cbSize", w.DWORD), ("rcMonitor", RECT),
+                            ("rcWork", RECT), ("dwFlags", w.DWORD)]
+
+            # Capture the monitor the FOCUSED window is on (MonitorFromWindow +
+            # GetMonitorInfo). Fall back to the primary display if that lookup fails.
+            left = top = 0
+            width = u.GetSystemMetrics(0)    # SM_CXSCREEN (primary) — fallback
+            height = u.GetSystemMetrics(1)   # SM_CYSCREEN
+            try:
+                hwnd = u.GetForegroundWindow()
+                if hwnd:
+                    hmon = u.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                    mi = MONITORINFO()
+                    mi.cbSize = ct.sizeof(MONITORINFO)
+                    if u.GetMonitorInfoW(hmon, ct.byref(mi)):
+                        left, top = mi.rcMonitor.left, mi.rcMonitor.top
+                        width = mi.rcMonitor.right - mi.rcMonitor.left
+                        height = mi.rcMonitor.bottom - mi.rcMonitor.top
+            except Exception:
+                pass  # keep the primary-display fallback
+
             if width <= 0 or height <= 0:
                 return None
-            screen_dc = u.GetDC(None)
+            screen_dc = u.GetDC(None)        # whole virtual desktop; BitBlt copies from (left, top)
             mem_dc = g.CreateCompatibleDC(screen_dc)
             bmp = g.CreateCompatibleBitmap(screen_dc, width, height)
             g.SelectObject(mem_dc, bmp)
-            if not g.BitBlt(mem_dc, 0, 0, width, height, screen_dc, 0, 0, SRCCOPY):
+            if not g.BitBlt(mem_dc, 0, 0, width, height, screen_dc, left, top, SRCCOPY):
                 return None
 
-            # Pull 24-bit BGR, bottom-up (negative height flips to top-down).
+            # Pull 32-bit top-down BGRA. 32bpp rows are inherently DWORD-aligned, so there
+            # is NO stride padding to unwind — which lets the channel unpack below be pure
+            # C-speed strided slices instead of a per-pixel Python loop (was ~1s at 1080p).
             class BITMAPINFOHEADER(ct.Structure):
-                _fields_ = [("biSize", self.wt.DWORD), ("biWidth", self.wt.LONG),
-                            ("biHeight", self.wt.LONG), ("biPlanes", self.wt.WORD),
-                            ("biBitCount", self.wt.WORD), ("biCompression", self.wt.DWORD),
-                            ("biSizeImage", self.wt.DWORD),
-                            ("biXPelsPerMeter", self.wt.LONG),
-                            ("biYPelsPerMeter", self.wt.LONG),
-                            ("biClrUsed", self.wt.DWORD), ("biClrImportant", self.wt.DWORD)]
+                _fields_ = [("biSize", w.DWORD), ("biWidth", w.LONG),
+                            ("biHeight", w.LONG), ("biPlanes", w.WORD),
+                            ("biBitCount", w.WORD), ("biCompression", w.DWORD),
+                            ("biSizeImage", w.DWORD), ("biXPelsPerMeter", w.LONG),
+                            ("biYPelsPerMeter", w.LONG),
+                            ("biClrUsed", w.DWORD), ("biClrImportant", w.DWORD)]
 
             bih = BITMAPINFOHEADER()
             bih.biSize = ct.sizeof(BITMAPINFOHEADER)
             bih.biWidth = width
             bih.biHeight = -height   # top-down
             bih.biPlanes = 1
-            bih.biBitCount = 24
+            bih.biBitCount = 32      # BGRA
             bih.biCompression = 0    # BI_RGB
 
-            stride = ((width * 3 + 3) // 4) * 4   # rows are DWORD-aligned
-            raw = (ct.c_char * (stride * height))()
-            got = g.GetDIBits(mem_dc, bmp, 0, height, raw, ct.byref(bih), 0)
-            if got == 0:
+            buf = (ct.c_char * (width * height * 4))()
+            if g.GetDIBits(mem_dc, bmp, 0, height, buf, ct.byref(bih), 0) == 0:
                 return None
 
-            # BGR + row padding -> packed RGB.
-            src = bytes(raw)
+            # BGRA -> packed RGB via strided slice copies (C-speed, no Python pixel loop).
+            src = memoryview(bytes(buf))
             out = bytearray(width * height * 3)
-            o = 0
-            for y in range(height):
-                row = y * stride
-                for x in range(width):
-                    p = row + x * 3
-                    out[o] = src[p + 2]      # R
-                    out[o + 1] = src[p + 1]  # G
-                    out[o + 2] = src[p]      # B
-                    o += 3
+            out[0::3] = bytes(src[2::4])   # R
+            out[1::3] = bytes(src[1::4])   # G
+            out[2::3] = bytes(src[0::4])   # B
             return Frame(width=width, height=height, pixels=bytes(out))
         except Exception as e:
             log.warning("screenshot grab failed: %s", e)
@@ -352,3 +381,47 @@ def make_screenshot() -> Screenshot:
         return WindowsScreenshot()
     raise RuntimeError(
         "No real screenshot backend on this OS — use MockScreenshot for dev/tests")
+
+
+def run_selftest(out_path: str = "selftest.png", max_edge: int = 1280, backend=None) -> dict:
+    """Grab ONE frame through the real pipeline (grab -> downscale -> phash -> encode_png),
+    write a PNG, and return a report dict. Never raises.
+
+    On Windows uses the real ``WindowsScreenshot``; elsewhere falls back to ``MockScreenshot``
+    so the same command is runnable for a local smoke. This is the '--selftest-screenshot'
+    body and is unit-tested with ``MockScreenshot`` so the logic itself has coverage.
+    """
+    import time
+    if backend is None:
+        try:
+            backend = make_screenshot()
+        except RuntimeError:
+            backend = MockScreenshot()
+    name = type(backend).__name__
+    t0 = time.perf_counter()
+    frame = backend.grab()
+    grab_ms = round((time.perf_counter() - t0) * 1000, 1)
+    if frame is None:
+        return {"ok": False, "backend": name, "grab_ms": grab_ms,
+                "error": "grab() returned None (headless / no capturable desktop?)"}
+    t1 = time.perf_counter()
+    small = downscale(frame, max_edge)
+    ph = phash(small)
+    blob = encode_png(small)
+    proc_ms = round((time.perf_counter() - t1) * 1000, 1)
+    try:
+        with open(out_path, "wb") as fh:
+            fh.write(blob)
+    except OSError as e:
+        return {"ok": False, "backend": name, "error": f"write failed: {e}"}
+    return {
+        "ok": blob[:8] == b"\x89PNG\r\n\x1a\n",
+        "backend": name,
+        "grabbed": f"{frame.width}x{frame.height}",
+        "encoded": f"{small.width}x{small.height}",
+        "grab_ms": grab_ms,
+        "process_ms": proc_ms,
+        "png_bytes": len(blob),
+        "phash": ph,
+        "out_path": out_path,
+    }

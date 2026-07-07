@@ -1,0 +1,48 @@
+name: Windows tests
+
+# Proves the code actually runs on real Windows: the full test suite on Windows Python,
+# then the REAL GDI screenshot grab (WindowsScreenshot) through the whole pipeline. The
+# captured PNG is uploaded so you can eyeball it. Runs on demand and on relevant changes.
+#
+# Note on limits: the runner is a single, bare, 100%-DPI virtual desktop — so this proves
+# the code executes, produces a valid PNG, and how fast, but NOT multi-monitor / high-DPI /
+# real app content. Final sign-off still wants `--selftest-screenshot` on one work laptop.
+on:
+  workflow_dispatch: {}
+  push:
+    paths:
+      - 'agent/**'
+      - 'server/**'
+      - 'shared/**'
+      - 'tests/**'
+      - 'scripts/run_agent.py'
+      - '.github/workflows/test-windows.yml'
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run the full test suite on Windows
+        run: python -m unittest discover -s tests
+
+      - name: Screenshot capture self-test (real GDI on this Windows runner)
+        # Don't fail the whole run if the headless runner can't produce a capturable desktop;
+        # the printed JSON report + the uploaded PNG tell the story either way.
+        continue-on-error: true
+        run: python scripts/run_agent.py --selftest-screenshot
+
+      - name: Upload the captured screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-screenshot-selftest
+          path: selftest.png
+          if-no-files-found: warn
