@@ -108,6 +108,13 @@ class TestServer(unittest.TestCase):
         # the watchdog only relaunches when the agent isn't already running (no dupes)
         self.assertIn(b"Get-Process", script)
         self.assertIn(b"watchdog.ps1", script)
+        # SILENT launch: the watchdog runs via a VBS shim under wscript (no console), NOT
+        # powershell -WindowStyle Hidden directly, which flashes a terminal every 5 min
+        # because conhost spawns before the window is hidden. Regression guard for that flash.
+        self.assertIn(b"watchdog.vbs", script)
+        self.assertIn(b"wscript.exe", script)
+        # the watchdog task command must be the wscript shim, not a bare hidden-powershell call
+        self.assertNotIn(b"powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File", script)
 
     def test_install_consent_gate_present(self):
         # §4-B: the install script must contain the disclosure fetch, the exact consent

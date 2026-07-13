@@ -94,10 +94,21 @@ if (-not (Get-Process -Name 'coverage-agent' -ErrorAction SilentlyContinue)) {
     Start-Process -FilePath $Exe -WindowStyle Hidden
 }
 '@ | Set-Content -Path $WatchdogPath -Encoding ASCII
+# Launch the watchdog via a VBS shim run by wscript.exe. `powershell -WindowStyle Hidden`
+# is NOT enough: conhost.exe spawns a console for a split second before -WindowStyle
+# applies, so the task flashes a terminal every 5 min. wscript has no console at all and
+# starts PowerShell with window-mode 0 (hidden) from the first instant — truly invisible.
+$WatchdogVbs = Join-Path $Dir 'watchdog.vbs'
+$q = [char]34
+$vbsLines = @(
+    'Set s = CreateObject(' + $q + 'WScript.Shell' + $q + ')',
+    's.Run ' + $q + 'powershell -NoProfile -ExecutionPolicy Bypass -File ' + $q + $q + $WatchdogPath + $q + $q + $q + ', 0, False'
+)
+Set-Content -Path $WatchdogVbs -Value $vbsLines -Encoding ASCII
 # Two per-user tasks (no admin): ONLOGON for instant start at login, plus a 5-min
 # watchdog so the agent survives crashes and machines left on without a fresh logon.
 schtasks /Create /TN 'CoverageAgent' /TR ('"' + $Exe + '"') /SC ONLOGON /F | Out-Null
-$WdCmd = 'powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $WatchdogPath + '"'
+$WdCmd = 'wscript.exe "' + $WatchdogVbs + '"'
 schtasks /Create /TN 'CoverageAgentWatchdog' /TR $WdCmd /SC MINUTE /MO 5 /F | Out-Null
 # start now, hidden (a console exe started hidden shows no window)
 Start-Process -FilePath $Exe -WindowStyle Hidden
