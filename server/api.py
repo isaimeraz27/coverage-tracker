@@ -85,11 +85,23 @@ Invoke-WebRequest -Uri "$Server/download/agent.exe" -OutFile $Exe
 # config.json (next to the exe) carries the server URL + enrollment code the agent reads.
 # disclosure_version is included so the agent passes it on enroll, recording the ack.
 (@{ server = $Server; code = $Code; disclosure_version = $Disc.version } | ConvertTo-Json) | Set-Content -Path (Join-Path $Dir 'config.json')
-# run at every logon as the current user (no admin needed)
+# Watchdog: relaunches the agent if it isn't running. Single-quoted here-string so
+# $env:LOCALAPPDATA is written literally and expands when the watchdog RUNS, not now.
+$WatchdogPath = Join-Path $Dir 'watchdog.ps1'
+@'
+$Exe = Join-Path $env:LOCALAPPDATA 'CoverageAgent\coverage-agent.exe'
+if (-not (Get-Process -Name 'coverage-agent' -ErrorAction SilentlyContinue)) {
+    Start-Process -FilePath $Exe -WindowStyle Hidden
+}
+'@ | Set-Content -Path $WatchdogPath -Encoding ASCII
+# Two per-user tasks (no admin): ONLOGON for instant start at login, plus a 5-min
+# watchdog so the agent survives crashes and machines left on without a fresh logon.
 schtasks /Create /TN 'CoverageAgent' /TR ('"' + $Exe + '"') /SC ONLOGON /F | Out-Null
+$WdCmd = 'powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $WatchdogPath + '"'
+schtasks /Create /TN 'CoverageAgentWatchdog' /TR $WdCmd /SC MINUTE /MO 5 /F | Out-Null
 # start now, hidden (a console exe started hidden shows no window)
 Start-Process -FilePath $Exe -WindowStyle Hidden
-Write-Host 'Coverage agent installed. It runs at each login and tracks only during business hours.'
+Write-Host 'Coverage agent installed. It runs at each login, self-restarts if interrupted, and tracks only during business hours.'
 """
 SESSIONS: dict[str, dict] = {}   # sid -> {"row": <manager row>, "created": ts, "last_seen": ts}
 IDLE_TIMEOUT_S = 12 * 3600      # 12h since last activity

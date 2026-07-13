@@ -94,6 +94,21 @@ class TestServer(unittest.TestCase):
         _, zipb = self._get("/download/agent.zip")
         self.assertEqual(zipb[:2], b"PK")  # zip magic number
 
+    def test_install_persistence_watchdog(self):
+        # The installer must set up resilient persistence: the ONLOGON task for instant
+        # start at login PLUS a periodic watchdog task that relaunches the agent if it
+        # stopped (crash, or a machine left on without a fresh logon). Regression guard
+        # for the 2026-06 incident where an ONLOGON-only agent went silent for weeks.
+        _, script = self._get("/install.ps1?code=abc123")
+        # both scheduled tasks are registered
+        self.assertIn(b"/TN 'CoverageAgent'", script)          # login task
+        self.assertIn(b"ONLOGON", script)
+        self.assertIn(b"/TN 'CoverageAgentWatchdog'", script)  # periodic restart task
+        self.assertIn(b"/SC MINUTE", script)
+        # the watchdog only relaunches when the agent isn't already running (no dupes)
+        self.assertIn(b"Get-Process", script)
+        self.assertIn(b"watchdog.ps1", script)
+
     def test_install_consent_gate_present(self):
         # §4-B: the install script must contain the disclosure fetch, the exact consent
         # prompt phrase, a cancel path, and the disclosure_version in the config write.
