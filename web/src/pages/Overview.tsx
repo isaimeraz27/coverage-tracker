@@ -133,7 +133,7 @@ function Lane({ title, hint, cards }: { title: string; hint: string; cards: Card
 function Orb({ c }: { c: Card }) {
   return (
     <Link
-      to={`/person/${c.uid}`}
+      to={`/person/${c.uid}?day=${encodeURIComponent(c.day)}`}
       className={`card no-underline text-ink flex gap-3 items-center hover:shadow ${
         c.persist ? "border-danger" : ""
       }`}
