@@ -15,6 +15,20 @@ from typing import Optional
 
 log = logging.getLogger("agent.capture")
 
+_U32 = 0x100000000   # 2**32
+
+
+def tick_delta_ms(now_tick: int, last_input_tick: int) -> int:
+    """Milliseconds since last input, computed with correct 32-bit UNSIGNED wraparound.
+    GetTickCount and LASTINPUTINFO.dwTime are 32-bit unsigned and wrap every ~49.7 days;
+    Python ints don't wrap, so a naive subtraction goes NEGATIVE just after a rollover and
+    made a genuinely-idle user read as active (Root Cause E). Mask both to 32 bits and take
+    the difference modulo 2**32, then floor at 0."""
+    d = (int(now_tick) & 0xFFFFFFFF) - (int(last_input_tick) & 0xFFFFFFFF)
+    if d < 0:
+        d += _U32           # unsigned wrap
+    return d
+
 
 @dataclass
 class Sample:
@@ -105,15 +119,22 @@ class WindowsCapture(Capture):  # pragma: no cover - Windows-only runtime path
         self._mon = _InputMonitor()    # low-level hooks: clicks, key counts, cursor travel
         self._urls = None              # lazily-created browser_url reader (optional)
 
+    # If the idle read fails, assume IDLE (a large value) — NOT 0. 0 means "active", so a
+    # failed read used to silently log an away/locked user as working (Root Cause E). One
+    # poll period's worth of "idle" is the safe, self-correcting default.
+    _IDLE_ON_FAILURE_MS = 10 * 60 * 1000
+
     def _idle_ms(self) -> int:
         try:
             lii = self._LII()
             lii.cbSize = self.ct.sizeof(self._LII)
-            self.user32.GetLastInputInfo(self.ct.byref(lii))
-            return int(self.kernel32.GetTickCount() - lii.dwTime)
+            ok = self.user32.GetLastInputInfo(self.ct.byref(lii))
+            if not ok:                              # BOOL false => dwTime is invalid
+                return self._IDLE_ON_FAILURE_MS
+            return tick_delta_ms(self.kernel32.GetTickCount(), lii.dwTime)
         except Exception as e:
             log.warning("idle read failed: %s", e)
-            return 0
+            return self._IDLE_ON_FAILURE_MS
 
     def _foreground(self):
         try:

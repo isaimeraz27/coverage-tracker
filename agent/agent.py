@@ -49,9 +49,16 @@ class Segmenter:
         self.dist = 0
 
     # -- public ------------------------------------------------------------ #
-    def feed(self, sample: cap.Sample, interval_s: float) -> list[dict]:
+    def feed(self, sample: cap.Sample, interval_s: float,
+             idle_interval_s: float | None = None) -> list[dict]:
+        """`interval_s` is the (capped) time to attribute to an ACTIVE segment — clamped so a
+        suspend/resume gap can't become phantom active hours (Root Cause: the 112h bug).
+        `idle_interval_s` (defaults to interval_s) is the REAL elapsed time booked to an IDLE
+        span, so a long away/asleep gap is faithfully recorded as idle rather than clamped to
+        one poll (Root Cause E: idle under-counting)."""
         out: list[dict] = []
         inc = int(interval_s * 1000)
+        idle_inc = int((idle_interval_s if idle_interval_s is not None else interval_s) * 1000)
         idle = sample.idle_ms >= self.gap_ms
         sub, is_meeting = C.categorize(sample.process, sample.domain)
 
@@ -61,7 +68,7 @@ class Segmenter:
                 self.mode = None
             if self.mode is None:
                 self._open(sample, sub, is_meeting, "idle")
-            self.idle_ms += inc
+            self.idle_ms += idle_inc
         else:
             # Segment by (process, URL-or-domain, sub, meeting): different sites/URLs must
             # stay separate segments even when the agent can't categorize them (the server's
@@ -232,9 +239,13 @@ def run_agent(server_url: str, token: str, username: str,
                 if s is not None:
                     s = redaction.redact_sample(s, allow_full_url=full_url)
                 if s is not None:
-                    interval = capped_interval(time.time() - last, poll_s)
+                    elapsed = time.time() - last
+                    interval = capped_interval(elapsed, poll_s)   # capped: for active time
                     last = time.time()
-                    for ev in seg.feed(s, interval):
+                    # idle span books the REAL elapsed (bounded to a sane ceiling), so a long
+                    # away/asleep gap is recorded as idle, not clamped to one poll (Root Cause E).
+                    idle_interval = min(elapsed, 30 * 60)
+                    for ev in seg.feed(s, interval, idle_interval_s=idle_interval):
                         outbox.enqueue(ev)
             except Exception as e:           # one bad tick must never kill the agent
                 log.warning("capture tick failed: %s", e)
