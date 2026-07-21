@@ -222,7 +222,14 @@ function Legend({ c, t }: { c: string; t: string }) {
 function CategoryBreakdown({
   breakdown, onTask,
 }: { breakdown: Person["breakdown"]; onTask: string[] }) {
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  // Categories start EXPANDED so the domain/app breakdown ("where the time actually went")
+  // is visible on load — previously everything was collapsed, so the page looked empty/"the
+  // same" until a manager clicked into each category one by one. Rows are compact (one line
+  // each); collapsing is still available per-category. Re-derives when the day/person changes.
+  const [open, setOpen] = useState<Set<string>>(() => new Set(breakdown.map((c) => c.category)));
+  useEffect(() => {
+    setOpen(new Set(breakdown.map((c) => c.category)));
+  }, [breakdown]);
   const pretty = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
   const maxSecs = breakdown[0]?.secs || 1;
   return (
