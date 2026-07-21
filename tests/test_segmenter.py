@@ -8,9 +8,41 @@ from agent.agent import Segmenter  # noqa: E402
 from agent.capture import Sample  # noqa: E402
 
 
-def mk(proc, idle_ms, dom=None):
-    return Sample(ts=0.0, process=proc, window_title=None, domain=dom, idle_ms=idle_ms,
+def mk(proc, idle_ms, dom=None, title=None):
+    return Sample(ts=0.0, process=proc, window_title=title, domain=dom, idle_ms=idle_ms,
                   key_count=1, mouse_count=1, mouse_distance_px=10)
+
+
+class TestWindowTitleSurvives(unittest.TestCase):
+    """Regression: the Segmenter used to drop sample.window_title on the floor, so every
+    activity_event landed with window_title=NULL and the dashboard could not tell WHAT the
+    user was doing in non-browser apps (Excel/Outlook/PDF). The title must ride an ACTIVE
+    segment through feed()->flush()."""
+
+    def test_active_segment_carries_title(self):
+        seg = Segmenter(idle_gap_s=180)
+        seg.feed(mk("excel", 0, title="Q3 Budget.xlsx - Excel"), 5)
+        ev = seg.flush()[0]
+        self.assertEqual(ev["state"], "active")
+        self.assertEqual(ev["window_title"], "Q3 Budget.xlsx - Excel")
+
+    def test_title_updates_on_new_segment(self):
+        seg = Segmenter(idle_gap_s=180)
+        seg.feed(mk("excel", 0, title="Q3 Budget.xlsx - Excel"), 5)
+        # switch app -> first segment closes carrying the first title
+        e = seg.feed(mk("outlook", 0, title="Inbox - lester@…"), 5)
+        self.assertEqual(e[0]["window_title"], "Q3 Budget.xlsx - Excel")
+        # the new segment carries the new title
+        fin = seg.flush()[0]
+        self.assertEqual(fin["window_title"], "Inbox - lester@…")
+
+    def test_idle_segment_has_no_title(self):
+        """Idle rows intentionally null app detail — a title only makes sense for active work."""
+        seg = Segmenter(idle_gap_s=180)
+        seg.feed(mk("explorer", 200000, title="whatever"), 5)   # idle (idle_ms >> gap)
+        e = seg.feed(mk("excel", 0, title="Book1 - Excel"), 5)  # active -> closes idle span
+        self.assertEqual(e[0]["state"], "idle")
+        self.assertIsNone(e[0]["window_title"])
 
 
 class TestSegmenter(unittest.TestCase):

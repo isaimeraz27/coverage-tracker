@@ -40,6 +40,7 @@ class Segmenter:
         self.app = None
         self.sub = C.UNCATEGORIZED
         self.domain = None
+        self.window_title = None
         self.is_meeting = False
         self.start_ts = None
         self.active_ms = 0
@@ -111,6 +112,11 @@ class Segmenter:
         self.sub = sub
         self.domain = sample.domain
         self.url = getattr(sample, "url", None)
+        # Carry the foreground window title into the segment. For non-browser apps
+        # (Outlook/Excel/PDF/RingCentral) this is the ONLY signal of what the user is doing —
+        # without it the dashboard shows undifferentiated "excel"/"outlook" rows. Capture reads
+        # it and redaction has already replaced any sensitive title with "[redacted]" by now.
+        self.window_title = getattr(sample, "window_title", None)
         self.is_meeting = is_meeting
         self.start_ts = _iso(sample.ts)
         self.active_ms = self.idle_ms = self.key = self.mouse = self.dist = 0
@@ -124,8 +130,8 @@ class Segmenter:
                 is_meeting=False)
         else:
             ev = C.ActivityEvent(
-                ts=self.start_ts, app=self.app or "", domain=self.domain,
-                url=getattr(self, "url", None),
+                ts=self.start_ts, app=self.app or "", window_title=self.window_title,
+                domain=self.domain, url=getattr(self, "url", None),
                 sub_category=self.sub, category_code=C.coarse_of(self.sub).value,
                 state=C.ActivityState.ACTIVE.value, active_ms=self.active_ms, idle_ms=0,
                 is_meeting=self.is_meeting, key_count=self.key, mouse_count=self.mouse,
