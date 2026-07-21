@@ -4,7 +4,7 @@ import { api, Person, localDay } from "../lib/api";
 import { TopBar } from "../components/TopBar";
 import { ScoreDonut } from "../components/ScoreDonut";
 import { Avatar } from "../components/Avatar";
-import { daySummary, pct } from "../lib/format";
+import { daySummary, pct, hours } from "../lib/format";
 
 export function PersonPage() {
   const { uid } = useParams();
@@ -58,7 +58,8 @@ export function PersonPage() {
       )}
 
       {data.timeline.hours.length > 0 && <HourlyTimeline tl={data.timeline} />}
-      {/* Breakdown + details: Task 11. */}
+      {data.breakdown.length > 0 && <WhereTime breakdown={data.breakdown} onTask={data.on_task_set} />}
+      <Details ins={ins} />
       {!coaching && (
         <div className="text-[13px] mb-2">
           Target {Math.round(ins.target ?? 0)} ·{" "}
@@ -130,5 +131,103 @@ function TLegend({ c, t }: { c: string; t: string }) {
     <span className="flex items-center gap-1">
       <span className="h-2 w-2 rounded-full" style={{ background: c }} /> {t}
     </span>
+  );
+}
+
+function WhereTime({ breakdown, onTask }: { breakdown: Person["breakdown"]; onTask: string[] }) {
+  // Expanded by default so "where the time actually went" is visible on load
+  // (preserves commit 7023ff8 — previously everything was collapsed and the
+  // page looked empty until each category was clicked open).
+  const [open, setOpen] = useState<Set<string>>(() => new Set(breakdown.map((c) => c.category)));
+  useEffect(() => { setOpen(new Set(breakdown.map((c) => c.category))); }, [breakdown]);
+  const pretty = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+  const maxSecs = breakdown[0]?.secs || 1;
+  return (
+    <div className="card mt-4">
+      <h3 className="font-serif font-semibold mb-2">Where the time went</h3>
+      {breakdown.map((c) => {
+        const on = onTask.includes(c.category);
+        const isOpen = open.has(c.category);
+        return (
+          <div key={c.category} className="mb-1.5">
+            <button
+              className="w-full flex items-center gap-2 text-[13px] text-left"
+              onClick={() => setOpen((p) => { const n = new Set(p); n.has(c.category) ? n.delete(c.category) : n.add(c.category); return n; })}
+            >
+              <span className="text-muted w-3">{isOpen ? "▾" : "▸"}</span>
+              <span className="h-2 w-2 rounded-full" style={{ background: on ? "#D4AF37" : "#cfcfcf" }} />
+              <span className="flex-1">
+                {pretty(c.category)} <span className="text-muted">· {on ? "expected" : "not in role"}</span>
+              </span>
+              <span className="w-[120px]">
+                <span className="inline-block h-2 rounded" style={{ width: `${Math.min(100, (c.secs / maxSecs) * 100)}%`, background: on ? "#D4AF37" : "#cfcfcf" }} />
+              </span>
+              <b className="w-[46px] text-right">{hours(c.secs)}</b>
+            </button>
+            {isOpen && (
+              <div className="ml-7 mt-1 mb-2">
+                {c.children.map((ch) => (
+                  <div key={ch.label} className="flex items-center gap-2 text-[12px] text-muted py-0.5">
+                    <span className="flex-1 truncate" title={ch.label}>{ch.label}</span>
+                    <span className="text-[10px] px-1 rounded bg-[#eee]">{ch.kind}</span>
+                    <b className="w-[46px] text-right text-ink">{hours(ch.secs)}</b>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Details({ ins }: { ins: Person["insight"] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="card mt-4">
+      <button className="w-full flex items-center justify-between text-left" onClick={() => setOpen((o) => !o)}>
+        <h3 className="font-serif font-semibold">Details &amp; flags</h3>
+        <span className="text-muted text-[13px]">{open ? "▾ hide" : "▸ show"}</span>
+      </button>
+      {open && (
+        <div className="mt-3">
+          <div className="grid md:grid-cols-2 gap-x-6 gap-y-1 text-[13px]">
+            <Row label="On-task" value={pct(ins.adherence)} />
+            <Row label="Distracting" value={pct(ins.distract_ratio)} />
+            <Row label="Focus" value={pct(ins.focus_quality)} />
+            <Row label="Active input" value={pct(ins.engagement)} note="context, not score" />
+            <Row label="Present" value={hours(ins.present_s)} />
+            <Row label="Meeting" value={hours(ins.meeting_s)} />
+            <Row label="Idle (long)" value={hours(ins.idle_long_s)} />
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {ins.flags.length === 0 && <span className="text-muted text-[13px]">no flags</span>}
+            {ins.flags.map((f, i) => (
+              <span
+                key={i}
+                className={`text-[12px] px-2 py-1 rounded ${
+                  f.positive ? "bg-good/10 text-good"
+                  : f.severity === "high" ? "bg-danger/10 text-danger"
+                  : f.severity === "info" ? "bg-[#eee] text-muted"
+                  : "bg-gold/15 text-ink"
+                }`}
+              >
+                {f.message}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Row({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="flex justify-between py-1">
+      <span>{label}</span>
+      <b>{value} {note && <span className="text-muted text-[11px] font-normal">{note}</span>}</b>
+    </div>
   );
 }
