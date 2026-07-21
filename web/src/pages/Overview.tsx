@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, Card, Overview as OverviewData, localDay, shiftLocalDay } from "../lib/api";
-import { Masthead } from "../components/Masthead";
 import { ScoreDonut } from "../components/ScoreDonut";
 
 const today = () => localDay();           // LOCAL date, not UTC (see api.localDay)
@@ -31,8 +30,7 @@ export function Overview() {
   const coaching = mode === "coaching";
 
   return (
-    <div className="min-h-screen">
-      <Masthead title="The Floor" mode={mode} right={<span className="live-dot" />} />
+    <>
       <div className="max-w-[1100px] mx-auto px-6 py-5">
         {/* day nav */}
         <div className="flex items-center gap-3 mb-4">
@@ -87,7 +85,7 @@ export function Overview() {
           </div>
         )}
       </div>
-    </div>
+    </>
   );
 }
 

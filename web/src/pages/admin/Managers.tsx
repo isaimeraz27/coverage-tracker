@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ManagerRow, UserRow } from "../../lib/api";
-import { Masthead } from "../../components/Masthead";
+import { TopBar } from "../../components/TopBar";
 
 export function Managers() {
   const [managers, setManagers] = useState<ManagerRow[]>([]);
@@ -39,9 +39,9 @@ export function Managers() {
   }
 
   return (
-    <div className="min-h-screen">
-      <Masthead title="Managers" />
-      <div className="max-w-[900px] mx-auto px-6 py-5">
+    <>
+      <TopBar title="Managers" />
+      <div className="max-w-[1000px] mx-auto px-6 py-5">
         <h1 className="font-serif text-2xl font-bold mb-1">Managers</h1>
         <p className="text-muted text-[13px] mb-4">
           Admins see everyone. Managers see only the people in their scope. Every view is audited.
@@ -100,6 +100,6 @@ export function Managers() {
           ))}
         </div>
       </div>
-    </div>
+    </>
   );
 }

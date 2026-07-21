@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, Mode, Settings as S } from "../lib/api";
-import { Masthead } from "../components/Masthead";
+import { TopBar } from "../components/TopBar";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -12,7 +12,7 @@ export function Settings() {
     api.getSettings().then(setS);
   }, []);
 
-  if (!s) return <Shell><div className="text-muted">Loading…</div></Shell>;
+  if (!s) return <><TopBar title="Settings" /><div className="max-w-[1000px] mx-auto px-6 py-5"><div className="text-muted">Loading…</div></div></>;
 
   const days = new Set((s.work_days || "").split(",").filter(Boolean).map(Number));
   const set = (patch: Partial<S>) => setS({ ...s, ...patch } as S);
@@ -31,7 +31,9 @@ export function Settings() {
   }
 
   return (
-    <Shell mode={s.mode}>
+    <>
+      <TopBar title="Settings" />
+      <div className="max-w-[1000px] mx-auto px-6 py-5">
       <div className="max-w-[640px]">
         <h1 className="font-serif text-2xl font-bold mb-4">Settings</h1>
 
@@ -109,7 +111,8 @@ export function Settings() {
 
         {saved && <div className="text-good text-[13px]">Saved.</div>}
       </div>
-    </Shell>
+      </div>
+    </>
   );
 }
 
@@ -124,15 +127,6 @@ function LabeledSave({ label, value, onSave }: { label: string; value: string; o
           Save
         </button>
       </div>
-    </div>
-  );
-}
-
-function Shell({ children, mode }: { children: React.ReactNode; mode?: Mode }) {
-  return (
-    <div className="min-h-screen">
-      <Masthead title="Settings" mode={mode} />
-      <div className="max-w-[1000px] mx-auto px-6 py-5">{children}</div>
     </div>
   );
 }

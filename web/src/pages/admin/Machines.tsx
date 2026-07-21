@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, MachineRow, PendingCode } from "../../lib/api";
-import { Masthead } from "../../components/Masthead";
+import { TopBar } from "../../components/TopBar";
 
 export function Machines() {
   const [machines, setMachines] = useState<MachineRow[]>([]);
@@ -36,9 +36,9 @@ export function Machines() {
   }
 
   return (
-    <div className="min-h-screen">
-      <Masthead title="Machines" />
-      <div className="max-w-[900px] mx-auto px-6 py-5">
+    <>
+      <TopBar title="Machines" />
+      <div className="max-w-[1000px] mx-auto px-6 py-5">
         <h1 className="font-serif text-2xl font-bold mb-1">Machines</h1>
         <p className="text-muted text-[13px] mb-4">
           Issue a one-time enrollment code, then run the install one-liner on the employee's machine.
@@ -131,6 +131,6 @@ export function Machines() {
           {machines.length === 0 && <p className="text-muted text-[13px]">No machines enrolled yet.</p>}
         </div>
       </div>
-    </div>
+    </>
   );
 }

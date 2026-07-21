@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, Person, localDay } from "../lib/api";
-import { Masthead } from "../components/Masthead";
 import { ScoreDonut } from "../components/ScoreDonut";
 
 const h = (s: number) => `${(s / 3600).toFixed(1)}h`;
@@ -35,7 +34,7 @@ export function PersonPage() {
   const coaching = ins.mode === "coaching" || !ins.calibrated;
 
   return (
-    <Shell mode={ins.mode}>
+    <Shell>
       <Link to="/" className="text-gold font-semibold">‹ back to the floor</Link>
 
       <div className="flex items-center gap-4 mt-3 mb-2">
@@ -149,12 +148,9 @@ function CoachingHeader({ ins }: { ins: Person["insight"] }) {
   );
 }
 
-function Shell({ children, mode }: { children: React.ReactNode; mode?: Person["insight"]["mode"] }) {
+function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen">
-      <Masthead title="Person" mode={mode} />
-      <div className="max-w-[1000px] mx-auto px-6 py-5">{children}</div>
-    </div>
+    <div className="max-w-[1000px] mx-auto px-6 py-5">{children}</div>
   );
 }
 
