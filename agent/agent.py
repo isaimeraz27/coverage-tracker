@@ -147,6 +147,18 @@ def within_work_hours(now: dt.datetime, wh: dict) -> bool:
     return now.weekday() in wh["work_days"] and wh["work_start"] <= now.hour < wh["work_end"]
 
 
+def capped_interval(elapsed_s: float, poll_s: float) -> float:
+    """Clamp the time attributed to one sample. `interval = now - last` normally equals the
+    poll period, but if the process was SUSPENDED (laptop sleep/hibernate, the outside-hours
+    sleep loop, machine wake) the wall clock jumps forward by minutes/hours. Counting that gap
+    as active work produced absurd 100+ hour segments. A real sample covers at most a few poll
+    periods; anything larger is a resume gap → attribute only one poll period (the person was
+    away, not working)."""
+    if elapsed_s <= 0:
+        return poll_s
+    return min(elapsed_s, poll_s * 3)
+
+
 def run_agent(server_url: str, token: str, username: str,
               poll_s: float | None = None, ship_every: int = 12):  # pragma: no cover
     from agent.shipper import Shipper, get_config
@@ -184,7 +196,7 @@ def run_agent(server_url: str, token: str, username: str,
                 if s is not None:
                     s = redaction.redact_sample(s, allow_full_url=full_url)
                 if s is not None:
-                    interval = time.time() - last
+                    interval = capped_interval(time.time() - last, poll_s)
                     last = time.time()
                     for ev in seg.feed(s, interval):
                         outbox.enqueue(ev)

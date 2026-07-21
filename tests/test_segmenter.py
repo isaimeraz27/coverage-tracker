@@ -71,5 +71,24 @@ class TestSegmenter(unittest.TestCase):
         self.assertNotIn("text", ev)
 
 
+class TestCappedInterval(unittest.TestCase):
+    """A suspend/resume gap must never be attributed as active time (the 112h bug)."""
+    def test_normal_interval_passes_through(self):
+        from agent.agent import capped_interval
+        self.assertAlmostEqual(capped_interval(5.0, 5.0), 5.0)      # a normal poll
+        self.assertAlmostEqual(capped_interval(7.0, 5.0), 7.0)      # slightly slow, still fine
+
+    def test_huge_resume_gap_is_clamped(self):
+        from agent.agent import capped_interval
+        # process slept ~2 hours then woke: 7200s must NOT count as work
+        self.assertEqual(capped_interval(7200.0, 5.0), 15.0)        # clamped to 3x poll
+        self.assertEqual(capped_interval(402368.0, 5.0), 15.0)      # the real 111h segment gap
+
+    def test_nonpositive_falls_back_to_one_poll(self):
+        from agent.agent import capped_interval
+        self.assertEqual(capped_interval(0.0, 5.0), 5.0)
+        self.assertEqual(capped_interval(-3.0, 5.0), 5.0)           # clock went backwards
+
+
 if __name__ == "__main__":
     unittest.main()
