@@ -4,9 +4,22 @@ from __future__ import annotations
 
 import gzip
 import json
+import time
 import secrets
 import urllib.request
 import urllib.error
+from email.utils import parsedate_to_datetime
+
+
+def _parse_http_date(date_hdr):
+    """Parse an HTTP `Date` header ('Sun, 21 Jul 2026 14:00:00 GMT') to epoch seconds, or
+    None. Used to measure the agent's clock skew against the server (Root Cause B)."""
+    if not date_hdr:
+        return None
+    try:
+        return parsedate_to_datetime(date_hdr).timestamp()
+    except Exception:
+        return None
 
 
 def get_config(server_url: str, token: str) -> dict | None:
@@ -38,6 +51,7 @@ class Shipper:
         self.base = server_url.rstrip("/")
         self.token = token
         self.username = username
+        self.clock_skew_s = 0.0    # local_now - server_now, from the last ship's Date header
 
     def post(self, events: list[dict]) -> dict:
         envelope = {
@@ -54,6 +68,11 @@ class Shipper:
                      "Idempotency-Key": envelope["batch_id"]},
         )
         with urllib.request.urlopen(req, timeout=30) as r:
+            server_epoch = _parse_http_date(r.headers.get("Date"))
+            if server_epoch is not None:
+                # local minus server: positive = agent clock is ahead. The server flags
+                # |skew| > 120s as suspect so bogus-clock machines don't poison the numbers.
+                self.clock_skew_s = time.time() - server_epoch
             return json.loads(r.read())
 
     def post_screenshot(self, image_id: str, blob: bytes) -> dict:

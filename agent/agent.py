@@ -19,7 +19,7 @@ if not getattr(sys, "frozen", False):   # frozen exe already has shared/agent bu
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from shared import contracts as C  # noqa: E402
 from agent import capture as cap, redaction, buffer  # noqa: E402
-from agent.paths import data_path  # noqa: E402
+from agent.paths import data_path, AGENT_VERSION  # noqa: E402
 
 CFG = C.CONFIG_DEFAULTS
 log = logging.getLogger("agent")
@@ -147,6 +147,9 @@ SEGMENT_CHECKPOINT_S = 60
 HEARTBEAT_FILE = "agent_heartbeat"
 
 
+HEALTH_EMIT_S = 300   # emit a server-visible AgentHealthEvent + drain the outbox this often
+
+
 def touch_heartbeat() -> None:
     """Update the heartbeat file's mtime. Best-effort — a failure here must never break the
     loop, so it swallows everything."""
@@ -189,6 +192,7 @@ def run_agent(server_url: str, token: str, username: str,
     last = time.time()
     last_cfg = time.time()
     last_checkpoint = time.time()
+    last_health = 0.0     # force a health emit on the first ship
     ticks = 0
     print(f"agent running for {username} -> {server_url}  (hours {wh['work_start']}:00–{wh['work_end']}:00)")
     try:
@@ -202,11 +206,24 @@ def run_agent(server_url: str, token: str, username: str,
                 try:
                     nc = get_config(server_url, token)
                     if nc:
-                        wh = nc
+                        wh = {**DEFAULT_WH, **nc}       # guard: partial config can't KeyError the loop
                         full_url = bool(wh.get("full_url", False))
                 except Exception as e:
                     log.warning("config refresh failed: %s", e)
                 last_cfg = time.time()
+            # Heartbeat-to-SERVER + drain, on a time cadence REGARDLESS of work hours (Root
+            # Cause B + D): emit an AgentHealthEvent so "agent alive" and clock-skew are
+            # observable server-side, and flush the outbox so buffered events don't sit
+            # undelivered until the agent is simultaneously in-hours AND online.
+            if time.time() - last_health > HEALTH_EMIT_S:
+                try:
+                    outbox.enqueue(C.to_wire(C.AgentHealthEvent(
+                        ts=_iso(time.time()), agent_version=AGENT_VERSION,
+                        buffer_depth=outbox.depth(), clock_skew_s=shipper.clock_skew_s)))
+                    _flush(outbox, shipper)
+                except Exception as e:
+                    log.warning("health/flush failed: %s", e)
+                last_health = time.time()
             if not within_work_hours(now, wh):          # outside business hours -> don't track
                 time.sleep(30)
                 continue
