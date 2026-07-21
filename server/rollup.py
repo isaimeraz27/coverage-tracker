@@ -17,6 +17,62 @@ from shared import contracts as C  # noqa: E402
 from insights import engine, workflows  # noqa: E402
 from server import db, taxonomy  # noqa: E402
 
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None
+
+
+def _zone(tz):
+    """Resolve an IANA tz name to a tzinfo, or None (meaning: treat ts as-written / UTC).
+    Unknown/invalid names degrade to None so a bad tz can never crash a rollup."""
+    if not tz or ZoneInfo is None:
+        return None
+    try:
+        return ZoneInfo(tz)
+    except Exception:
+        return None
+
+
+def valid_tz(tz) -> bool:
+    """True if `tz` is 'UTC', empty (means UTC), or a resolvable IANA zone. Used to validate
+    admin input before storing app_user.tz."""
+    if not tz or tz == "UTC":
+        return True
+    return _zone(tz) is not None
+
+
+def _local(t: "dt.datetime", zone):
+    """Convert a parsed ts to the employee's local wall-clock. ts strings are UTC-aware
+    (agent stamps +00:00); if a naive ts ever appears, assume UTC before converting."""
+    if zone is None:
+        return t
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=dt.timezone.utc)
+    return t.astimezone(zone)
+
+
+def _user_tz(conn, user_fk: int):
+    """The employee's IANA timezone (app_user.tz), or None when unset/UTC — Root Cause A."""
+    row = conn.execute("SELECT tz FROM app_user WHERE id=?", (user_fk,)).fetchone()
+    tz = row["tz"] if row else None
+    return tz if tz and tz != "UTC" else None
+
+
+def _local_day_bounds(day: str, tz):
+    """UTC [start, end) instants that bound the employee's LOCAL calendar `day`. Used to
+    filter activity_event (whose ts_norm is UTC) to the rows that fall on the local day."""
+    zone = _zone(tz)
+    if zone is None:
+        # UTC semantics: the local day is the UTC day; keep the cheap substr filter's range.
+        start = dt.datetime.fromisoformat(day + "T00:00:00+00:00")
+    else:
+        start = dt.datetime.fromisoformat(day + "T00:00:00").replace(tzinfo=zone)
+    end = start + dt.timedelta(days=1)
+    # store/compare as UTC iso (matches ts_norm)
+    return (start.astimezone(dt.timezone.utc).isoformat(),
+            end.astimezone(dt.timezone.utc).isoformat())
+
 
 def build_ledger(conn, user_fk: int, day: str):
     """Build the §3.9 day-ledger AND the resolved ordered event stream.
@@ -32,9 +88,14 @@ def build_ledger(conn, user_fk: int, day: str):
     short_max = C.CONFIG_DEFAULTS["idle.short_max_s"]
     rules = db.taxonomy_rules(conn)  # pre-sorted; first match wins
 
+    # Root Cause A: filter to the employee's LOCAL calendar day (ts_norm is UTC). A non-UTC
+    # employee's late-evening work would otherwise leak into the next UTC day.
+    tz = _user_tz(conn, user_fk)
+    lo, hi = _local_day_bounds(day, tz)
     rows = conn.execute(
-        "SELECT * FROM activity_event WHERE user_fk=? AND substr(ts_norm,1,10)=? ORDER BY ts_norm, id",
-        (user_fk, day),
+        "SELECT * FROM activity_event WHERE user_fk=? AND ts_norm >= ? AND ts_norm < ? "
+        "ORDER BY ts_norm, id",
+        (user_fk, lo, hi),
     ).fetchall()
 
     L = engine.DayLedger()
@@ -113,12 +174,15 @@ def build_ledger(conn, user_fk: int, day: str):
     return L, extra, stream
 
 
-def hourly_buckets(rows, work_hours: dict, coarse_lookup=None) -> dict:
+def hourly_buckets(rows, work_hours: dict, coarse_lookup=None, tz=None) -> dict:
     """Aggregate activity rows into per-clock-hour buckets for the person timeline.
 
     Pure: takes DB rows (ts, sub_category, state, active_ms, idle_ms, is_meeting) and the
-    work-hours window. Buckets by the clock hour of `ts`. Hours OUTSIDE the work window that
-    have activity are still included, so odd-hour data is never hidden (the original bug).
+    work-hours window. Buckets by the clock hour of `ts` IN THE EMPLOYEE'S LOCAL TIMEZONE
+    (`tz`, an IANA name). The agent stamps ts in UTC; without conversion a non-UTC employee's
+    day drew UTC hours ('only 1-2 PM every day'). When tz is None, buckets by the ts as-written
+    (UTC) — preserves the pure/default behavior. Hours OUTSIDE the work window that have
+    activity are still included, so odd-hour data is never hidden.
 
     `coarse_lookup` is an optional callable `sub_category -> coarse_string` used to classify
     productive-vs-distracting. When provided (e.g. db.coarse_for bound to a conn), it is the
@@ -128,6 +192,7 @@ def hourly_buckets(rows, work_hours: dict, coarse_lookup=None) -> dict:
     """
     ws = work_hours.get("work_start", 8)
     we = work_hours.get("work_end", 18)
+    zone = _zone(tz)
     buckets: dict[int, dict] = {}
 
     def _b(h):
@@ -139,7 +204,7 @@ def hourly_buckets(rows, work_hours: dict, coarse_lookup=None) -> dict:
             t = dt.datetime.fromisoformat(r["ts"])
         except (ValueError, TypeError):
             continue
-        h = t.hour
+        h = _local(t, zone).hour
         active = (r["active_ms"] or 0) / 1000.0
         idle = (r["idle_ms"] or 0) / 1000.0
         if r["is_meeting"] and r["state"] != C.ActivityState.IDLE.value:

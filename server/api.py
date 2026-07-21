@@ -780,6 +780,11 @@ class Handler(BaseHTTPRequestHandler):
             if "role_fk" in d:
                 sets.append("role_fk=?"); params.append(d["role_fk"])
             if "tz" in d:
+                # Validate the IANA zone so a typo can't silently mis-bucket the employee's
+                # whole day (Root Cause A). Reject rather than store a name rollup can't resolve.
+                if not rollup.valid_tz(d["tz"]):
+                    return self._json(400, {"error": f"unknown timezone: {d['tz']!r} "
+                                            "(use an IANA name like America/Bogota)"})
                 sets.append("tz=?"); params.append(d["tz"])
             if sets:
                 params.append(uid)
@@ -1030,12 +1035,17 @@ class Handler(BaseHTTPRequestHandler):
                 on_task, extra.get("breakdown", []))
 
     def _person_timeline(self, uid, day):
+        # Root Cause A: filter to the employee's LOCAL day (ts_norm is UTC) and bucket the
+        # hours in their tz, so the timeline shows their real workday, not UTC hours.
+        tz = rollup._user_tz(self.conn, uid)
+        lo, hi = rollup._local_day_bounds(day, tz)
         rows = self.conn.execute(
             "SELECT ts, sub_category, state, active_ms, idle_ms, is_meeting "
-            "FROM activity_event WHERE user_fk=? AND substr(ts_norm,1,10)=? ORDER BY ts_norm",
-            (uid, day)).fetchall()
+            "FROM activity_event WHERE user_fk=? AND ts_norm >= ? AND ts_norm < ? ORDER BY ts_norm",
+            (uid, lo, hi)).fetchall()
         return rollup.hourly_buckets(rows, db.work_hours(self.conn),
-                                     coarse_lookup=lambda sub: db.coarse_for(self.conn, sub))
+                                     coarse_lookup=lambda sub: db.coarse_for(self.conn, sub),
+                                     tz=tz)
 
     # -- self-serve install --------------------------------------------------- #
     def _serve_install(self, q):
