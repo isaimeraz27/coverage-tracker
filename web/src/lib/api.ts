@@ -214,6 +214,14 @@ export interface Settings {
 export interface Category {
   sub_category: string;
   coarse_class: string;
+  capture_policy: string;
+}
+
+export interface ScreenshotMeta {
+  image_id: string;
+  taken_ts: string;
+  reason: string;
+  redacted: boolean;
 }
 
 export interface TaxonomyRule {
@@ -295,6 +303,16 @@ export const api = {
   person: (uid: number, day: string) =>
     req<Person>("GET", `/api/v1/person?uid=${uid}&day=${encodeURIComponent(day)}`),
 
+  screenshots: (uid: number, day: string) =>
+    req<{ screenshots: ScreenshotMeta[] }>(
+      "GET",
+      `/api/v1/screenshots?uid=${uid}&day=${encodeURIComponent(day)}`,
+    ),
+  // Path to the raw PNG bytes for a screenshot. Loading this URL is the *audited reveal* —
+  // the server writes a `view_screenshot` audit row every time the bytes are served — so only
+  // mount an <img> pointing here on an explicit user action, never on page load.
+  screenshotUrl: (image_id: string) => `/api/v1/screenshots/${encodeURIComponent(image_id)}`,
+
   getSettings: () => req<Settings>("GET", "/api/v1/settings"),
   putSettings: (b: Partial<Settings>) => req<Settings>("PUT", "/api/v1/settings", b),
 
@@ -304,6 +322,9 @@ export const api = {
   updateRole: (id: number, b: { on_task_set?: string[]; target_score?: number | null }) =>
     req<{ ok: true }>("PUT", `/api/v1/admin/roles/${id}`, b),
   categories: () => req<{ categories: Category[] }>("GET", "/api/v1/admin/categories"),
+  setCategoryCapturePolicy: (sub_category: string, policy: string) =>
+    req<{ categories: Category[] }>("POST", "/api/v1/admin/category-capture-policy", { sub_category, policy }),
+  purgeNow: () => req<{ purged: Record<string, number> }>("POST", "/api/v1/admin/purge-now"),
 
   users: () => req<{ users: UserRow[] }>("GET", "/api/v1/admin/users"),
   updateUser: (id: number, b: { display_name?: string; role_fk?: number | null; tz?: string }) =>

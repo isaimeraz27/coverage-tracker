@@ -73,6 +73,9 @@ $Disc = Invoke-RestMethod -Uri "$Server/api/v1/disclosure"
 # -Object forces the text to be a positional value (a disclosure starting with '-' would
 # otherwise be parsed as a Write-Host switch). ASCII-only punctuation below for old code pages.
 Write-Host -Object $Disc.text
+# When the server reports screenshots are LIVE (setting on AND host attested), the disclosure
+# above is extended with an explicit screenshot-capture note so 'I agree' also consents to it.
+if ($Disc.screenshots) { Write-Host "" ; Write-Host "NOTE: this installation includes periodic SCREENSHOT capture during flagged activity (never on customer-data screens; blurred by default, access is audited). Typing 'I agree' also consents to screenshot capture." }
 Write-Host ''
 $Consent = Read-Host "Type 'I agree' to acknowledge and continue (anything else cancels)"
 if ($Consent.Trim() -cne 'I agree') {
@@ -127,6 +130,15 @@ AUTO_PROVISION_MACHINES = False  # §3.1 unknown machine rejected by default
 # DORMANT capability — single source of truth is the documented config key (off by default).
 # Re-enable per-role only with legal sign-off.
 SCREENSHOTS_ENABLED = bool(C.CONFIG_DEFAULTS.get("screenshots.enabled", False))
+
+
+def _host_screenshots_ok() -> bool:
+    """Deploy-time host-encryption attestation. Screenshot blobs are stored plaintext, so
+    at-rest protection relies on an OS-encrypted volume; the operator must attest that by
+    setting TRACKER_SCREENSHOTS_HOST_ENCRYPTED at deploy time. Read from os.environ at CALL
+    time (not frozen at import) so it can't be flipped from the dashboard and so tests can
+    monkeypatch it. This is ANDed with the screenshots.enabled setting to form the live gate."""
+    return os.environ.get("TRACKER_SCREENSHOTS_HOST_ENCRYPTED", "").strip().lower() in ("1", "true", "yes")
 
 
 def _now() -> float:
@@ -284,6 +296,14 @@ class Handler(BaseHTTPRequestHandler):
         proto = self.headers.get("X-Forwarded-Proto", "http")  # set by the TLS proxy in prod
         return f"{proto}://{host}"
 
+    def _screenshots_live(self) -> bool:
+        """Effective capture/store gate: the dashboard toggle AND the host-encryption
+        attestation. Both must hold, so enabling capture in production needs a deliberate
+        deploy-time flag (TRACKER_SCREENSHOTS_HOST_ENCRYPTED) — not just the settings toggle.
+        NOTE: this gates WRITE paths (ingest + blob store) only; the read endpoints stay open
+        so history remains reviewable even when capture is off/unattested."""
+        return db.screenshots_enabled(self.conn) and _host_screenshots_ok()
+
     def log_message(self, *a):  # quieter
         pass
 
@@ -352,6 +372,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {
                 "version": int(db.get_setting(self.conn, "disclosure_version", "1")),
                 "text": db.get_setting(self.conn, "disclosure_text", ""),
+                # Effective (setting AND host-attested) — the installer shows an extra
+                # screenshot-consent note only when capture will actually run.
+                "screenshots": self._screenshots_live(),
             })
         if u.path == "/api/v1/me":
             mgr = self._session()
@@ -366,7 +389,13 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/v1/agent-config":
             if auth.verify_agent_token(self.conn, q.get("token", [""])[0]) is None:
                 return self._json(401, {"error": "invalid token"})
-            return self._json(200, db.work_hours(self.conn))
+            cfg = db.agent_config(self.conn)
+            # Host-encryption attestation also gates what the agent is TOLD to do: on an
+            # un-attested host the agent never even captures (enabled forced False), so no
+            # plaintext blob is ever produced. The dashboard setting alone is not sufficient.
+            if "screenshots" in cfg:
+                cfg["screenshots"]["enabled"] = bool(cfg["screenshots"]["enabled"]) and _host_screenshots_ok()
+            return self._json(200, cfg)
         # GET /setup is now a React route (served by the SPA fallback); the POST handler stays.
         if u.path == "/install.ps1":
             return self._serve_install(q)
@@ -404,10 +433,24 @@ class Handler(BaseHTTPRequestHandler):
                                     "timeline": timeline, "on_task_set": sorted(on_task),
                                     "breakdown": breakdown})
 
+        # Screenshot reads (spec §4/§5). Order matters: the trailing-segment blob route is
+        # checked BEFORE the bare list route, and both sit ahead of the SPA fallback so a
+        # missing image_id yields a JSON 404, never the shell. Independent of the
+        # SCREENSHOTS_ENABLED capture toggle — you must be able to review history either way.
+        if u.path.startswith("/api/v1/screenshots/"):   # /<image_id> -> audited blob reveal
+            return self._screenshot_blob(u.path[len("/api/v1/screenshots/"):])
+        if u.path == "/api/v1/screenshots":             # ?uid&day -> metadata list (no audit)
+            return self._screenshot_list(q)
+
         if u.path == "/api/v1/settings":
             if not self._require_admin():
                 return
-            return self._json(200, db.all_settings(self.conn))
+            settings = db.all_settings(self.conn)
+            # Runtime fact, NOT persisted: surface the deploy-time host-encryption attestation
+            # so the dashboard can warn that capture won't actually run until the host is
+            # attested — even if the screenshots.enabled toggle is on.
+            settings["screenshots.host_encrypted"] = "1" if _host_screenshots_ok() else "0"
+            return self._json(200, settings)
 
         if u.path.startswith("/api/v1/admin/"):
             return self._admin_get(u, q, self._session() or {})
@@ -437,10 +480,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"roles": out})
         if path == "/api/v1/admin/categories":
             cats = self.conn.execute(
-                "SELECT sub_category, coarse_class FROM category ORDER BY coarse_class, sub_category"
-            ).fetchall()
+                "SELECT sub_category, coarse_class, capture_policy FROM category "
+                "ORDER BY coarse_class, sub_category").fetchall()
             return self._json(200, {"categories": [
-                {"sub_category": c["sub_category"], "coarse_class": c["coarse_class"]} for c in cats]})
+                {"sub_category": c["sub_category"], "coarse_class": c["coarse_class"],
+                 "capture_policy": c["capture_policy"]} for c in cats]})
         if path == "/api/v1/admin/users":
             rows = self.conn.execute(
                 "SELECT au.id, au.username, au.display_name, au.tz, au.role_fk, "
@@ -594,7 +638,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         d = self._json_body()
         allowed = {"work_start", "work_end", "work_days", "poll_ms", "org_name",
-                   "enroll_password", "mode", "disclosure_text"}
+                   "enroll_password", "mode", "disclosure_text",
+                   # smart-screenshot config (§6). Stored as strings; db.screenshot_config
+                   # coerces them to bool/int and the agent picks them up on its next poll.
+                   "screenshots.enabled", "screenshots.mode", "screenshots.cooldown_s",
+                   "screenshots.max_per_hour", "screenshots.distraction_trigger_s",
+                   "screenshots.capture_meetings", "screenshots.blur_default"}
         for k, v in d.items():
             if k not in allowed:
                 continue
@@ -703,7 +752,35 @@ class Handler(BaseHTTPRequestHandler):
                 "fallback": sub is None})
         if path == "/api/v1/admin/workflow-templates":
             return self._save_workflow_template(d, mgr)
+        if path == "/api/v1/admin/category-capture-policy":
+            return self._set_category_capture_policy(d, mgr)
+        if path == "/api/v1/admin/purge-now":
+            counts = db.purge_expired(self.conn)
+            db.audit(self.conn, mgr.get("id"), "retention.purge_now", None, str(counts))
+            return self._json(200, {"purged": counts})
         return self._json(404, {"error": "not found"})
+
+    def _set_category_capture_policy(self, d, mgr):
+        """Set one category's smart-screenshot capture_policy (never|eligible|blur). Admin +
+        session gated by the caller. Auto-registers the sub_category if unknown (default
+        neutral), so a policy can be set on a category that only exists as a taxonomy target.
+        Returns the refreshed categories list."""
+        sub = (d.get("sub_category") or "").strip()
+        policy = (d.get("policy") or "").strip()
+        valid = {p.value for p in C.CapturePolicy}
+        if not sub or policy not in valid:
+            return self._json(400, {"error": f"policy must be one of {sorted(valid)}"})
+        self.conn.execute("INSERT OR IGNORE INTO category(sub_category, coarse_class) VALUES (?,?)",
+                          (sub, db.coarse_for(self.conn, sub)))
+        self.conn.execute("UPDATE category SET capture_policy=? WHERE sub_category=?", (policy, sub))
+        self.conn.commit()
+        db.audit(self.conn, mgr.get("id"), "config.capture_policy", None, f"{sub}->{policy}")
+        cats = self.conn.execute(
+            "SELECT sub_category, coarse_class, capture_policy FROM category "
+            "ORDER BY coarse_class, sub_category").fetchall()
+        return self._json(200, {"categories": [
+            {"sub_category": c["sub_category"], "coarse_class": c["coarse_class"],
+             "capture_policy": c["capture_policy"]} for c in cats]})
 
     def _save_taxonomy_rule(self, d, mgr, rule_id=None):
         mt = d.get("match_type")
@@ -883,18 +960,26 @@ class Handler(BaseHTTPRequestHandler):
                 cur.execute("UPDATE machine SET clock_skew_s=? WHERE id=?", (ev["clock_skew_s"], machine_fk))
             return True
         if kind == C.EventKind.SCREENSHOT.value:
-            if not SCREENSHOTS_ENABLED:
-                return False                      # dormant capability — drop silently
+            # Dynamic gate (§6): read screenshots.enabled from settings PER REQUEST so an
+            # admin can enable/disable capture ingest without restarting the server. The
+            # frozen module constant only sets the initial default in a fresh DB. The gate is
+            # ANDed with the host-encryption attestation (_screenshots_live) so an un-attested
+            # host drops capture even when the setting is on.
+            if not self._screenshots_live():
+                return False                      # capture disabled/un-attested — drop silently
             r = cur.execute(
-                "INSERT OR IGNORE INTO screenshot(machine_fk,user_fk,image_id,taken_ts,monitor,width,height,phash,redacted) VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO screenshot(machine_fk,user_fk,image_id,taken_ts,monitor,width,height,phash,redacted,reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (machine_fk, user_fk, ev.get("image_id"), ts, ev.get("monitor"), ev.get("width"),
-                 ev.get("height"), ev.get("phash"), 1 if ev.get("redacted", True) else 0))
+                 ev.get("height"), ev.get("phash"), 1 if ev.get("redacted", True) else 0,
+                 ev.get("reason")))
             return r.rowcount > 0
         return False
 
     def _screenshot(self):
-        # DORMANT capability — disabled by default. Re-enable per-role w/ legal sign-off.
-        if not SCREENSHOTS_ENABLED:
+        # Blob store for a shipped SCREENSHOT. Gated by the LIVE effective gate (§6 dynamic
+        # setting AND host-encryption attestation) so it tracks the ingest toggle without a
+        # restart and refuses to store plaintext blobs on an un-attested host.
+        if not self._screenshots_live():
             return self._json(403, {"error": "screenshots disabled"})
         q = parse_qs(urlparse(self.path).query)
         token = q.get("token", [""])[0]
@@ -913,6 +998,53 @@ class Handler(BaseHTTPRequestHandler):
     def _can_see(self, mgr, uid) -> bool:
         vis = auth.visible_user_ids(self.conn, mgr)
         return vis is None or uid in vis
+
+    # -- screenshot reads (§4/§5) ------------------------------------------ #
+    def _screenshot_list(self, q):
+        """GET /api/v1/screenshots?uid&day -> metadata list for that user+day (ordered by
+        taken_ts). Session-gated + RBAC-scoped. Metadata only (no pixels) -> NO audit row,
+        matching how other metadata reads work."""
+        mgr = self._session()
+        if not mgr:
+            return self._json(401, {"error": "not authenticated"})
+        uid = int(q.get("uid", ["0"])[0])
+        day = q.get("day", [dt.date.today().isoformat()])[0]
+        if not self._can_see(mgr, uid):
+            return self._json(403, {"error": "forbidden"})
+        rows = self.conn.execute(
+            "SELECT image_id, taken_ts, reason, redacted FROM screenshot "
+            "WHERE user_fk=? AND substr(taken_ts,1,10)=? ORDER BY taken_ts",
+            (uid, day)).fetchall()
+        return self._json(200, {"screenshots": [dict(r) for r in rows]})
+
+    def _screenshot_blob(self, image_id):
+        """GET /api/v1/screenshots/<image_id> -> the audited reveal. Session-gated; RBAC on
+        the row's owner; 404 if the row or its stored file is missing. Streams the PNG bytes
+        directly (status+headers+body, like the static path) and writes exactly ONE audit row
+        per successful reveal."""
+        mgr = self._session()
+        if not mgr:
+            return self._json(401, {"error": "not authenticated"})
+        row = self.conn.execute(
+            "SELECT user_fk, stored_path FROM screenshot WHERE image_id=?", (image_id,)).fetchone()
+        if not row:
+            return self._json(404, {"error": "no such screenshot"})
+        user_fk = row["user_fk"]
+        if not self._can_see(mgr, user_fk):
+            return self._json(403, {"error": "forbidden"})   # no audit row on a blocked reveal
+        path = row["stored_path"]
+        if not path or not os.path.isfile(path):
+            return self._json(404, {"error": "blob missing"})
+        with open(path, "rb") as fh:
+            data = fh.read()
+        # One audit row per successful reveal (§4 audit-on-view), committed before streaming.
+        db.audit(self.conn, mgr.get("id"), "view_screenshot", user_fk, image_id)
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")   # revealed pixels — never cache
+        self.end_headers()
+        self.wfile.write(data)
 
     def _overview_data(self, mgr, day):
         vis = auth.visible_user_ids(self.conn, mgr)
@@ -1171,13 +1303,32 @@ def _purge_scheduler(server) -> None:
         time.sleep(PURGE_INTERVAL_S)
 
 
+class _TrackerServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that also closes its shared sqlite connection on ``server_close``.
+
+    Without this the DB handle stays open after the server stops; on Windows that keeps a
+    lock on the file, so any caller (notably the tests) that deletes the DB right after
+    ``server_close()`` hits ``PermissionError: WinError 32``. POSIX tolerates unlinking an
+    open file, which is why this only ever bit on the Windows CI runner.
+    """
+
+    def server_close(self):
+        super().server_close()
+        conn = getattr(self, "conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def make_server(port: int, db_path: str) -> ThreadingHTTPServer:
     if NO_AUTH:
         print("WARNING: authentication is DISABLED (TRACKER_NO_AUTH=1) — never use this in production",
               file=sys.stderr, flush=True)
     conn = db.connect(db_path, check_same_thread=False)
     db.init_db(conn)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv = _TrackerServer(("127.0.0.1", port), Handler)
     srv.conn = conn          # type: ignore[attr-defined]
     srv.lock = threading.Lock()  # serialize the shared sqlite conn (§ low volume, <=10 agents)
     threading.Thread(target=_purge_scheduler, args=(srv,), daemon=True).start()

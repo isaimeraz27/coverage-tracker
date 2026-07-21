@@ -136,7 +136,7 @@ emitted — coaching mode and uncalibrated roles never produce one.
 | M3 Dashboard overview | ✅ |
 | M4 Categories + role profiles | ✅ |
 | M5 Insights engine | ✅ (canonical §3.9 example is a passing fixture) |
-| M6 Screenshots | ◐ metadata + blob endpoint, off by default; at-rest AES stubbed (no stdlib AES) |
+| M6 Screenshots | ✅ **smart capture** — category-gated decision engine (only flagged moments, never customer-data screens), on-device redaction, phash dedup, audited reveal + filmstrip, dashboard settings + per-category policy. Off by default; real GDI grab untested off-Windows; at-rest = host-level. See [`docs/superpowers/specs/2026-07-06-smart-screenshot-capture-design.md`](docs/superpowers/specs/2026-07-06-smart-screenshot-capture-design.md). |
 | M7 Security / retention / audit | ✅ retention purge, audit log, RBAC, token enroll · TLS/at-rest = host-level |
 | M8 Packaging / installer | ◐ run scripts present; MSI/NSSM Windows service install not generated here |
 
@@ -148,6 +148,7 @@ emitted — coaching mode and uncalibrated roles never produce one.
 - **Capture-time redaction** (§3.8): sensitive apps dropped, password titles redacted, URLs → domain.
 - **Confidence / needs-context** (§3.10): thin-data days are "not for evaluation"; no ranking/discipline endpoint exists.
 - **Retention purge** (§3.6), **access audit** + **RBAC** (§3.6/§3.10), **idempotent ingest** (§3.7).
+- **Smart screenshots fail closed**: capture eligibility is per-category (`never` default, CHECK-constrained); unknown/customer-data/sensitive foregrounds are never captured; the pure decision engine takes no pixel unless enabled + gated; every reveal is RBAC-scoped and audited. Windows-only follow-ups: install `install.ps1` screenshot-consent line + agent tray capture indicator (see the plan's Task 8 — deferred, need a real Windows box).
 
 ## Not production-ready as-is
 

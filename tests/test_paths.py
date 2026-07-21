@@ -14,7 +14,8 @@ from agent import paths  # noqa: E402
 class TestPaths(unittest.TestCase):
     def test_source_mode_is_repo_root(self):
         self.assertFalse(getattr(sys, "frozen", False))
-        self.assertTrue(paths.install_dir().endswith("employee-tracker"))
+        # source mode resolves to the repo root (folder name agnostic — clones may rename it)
+        self.assertEqual(paths.install_dir(), ROOT)
         self.assertEqual(paths.data_path("config.json"),
                          os.path.join(paths.install_dir(), "config.json"))
 
@@ -24,9 +25,12 @@ class TestPaths(unittest.TestCase):
             sys.frozen = True
             fake = os.path.join(os.sep, "fake", "CoverageAgent", "coverage-agent.exe")
             sys.executable = fake
-            self.assertEqual(paths.install_dir(), os.path.dirname(fake))
+            # install_dir() applies os.path.abspath, which on Windows prepends the current
+            # drive to a drive-less fake path — so compare against the same abspath.
+            exe_dir = os.path.dirname(os.path.abspath(fake))
+            self.assertEqual(paths.install_dir(), exe_dir)
             self.assertEqual(paths.data_path("agent_token.txt"),
-                             os.path.join(os.path.dirname(fake), "agent_token.txt"))
+                             os.path.join(exe_dir, "agent_token.txt"))
         finally:
             sys.executable = real_exe          # restore — must not leak
             if hasattr(sys, "frozen"):

@@ -83,6 +83,18 @@ MIGRATIONS = [
         )"""),
         (None, None, "CREATE INDEX IF NOT EXISTS ix_ack_machine ON ack_record(machine_id)"),
     ]),
+    # v6 — per-category screenshot capture policy (smart screenshots §Core-principle).
+    # Fail-closed by construction: every existing category defaults to 'never', so no
+    # category becomes capturable until an admin explicitly opts it in.
+    (6, "category_capture_policy", [
+        ("category", "capture_policy",
+         "ALTER TABLE category ADD COLUMN capture_policy TEXT NOT NULL DEFAULT 'never'"),
+    ]),
+    # v7 — per-screenshot capture reason (smart screenshots §4/§5). Nullable so pre-v7 rows
+    # (and any ingest that omits it) converge cleanly; the viewer labels each shot by reason.
+    (7, "screenshot_reason", [
+        ("screenshot", "reason", "ALTER TABLE screenshot ADD COLUMN reason TEXT"),
+    ]),
 ]
 # NOTE: the `mode` / `first_run_complete` settings keys are not DDL — they are seeded as
 # rows by db.SETTINGS_DEFAULTS in db.init_db, so they need no migration here.
@@ -92,6 +104,11 @@ LATEST = max((v for v, _, _ in MIGRATIONS), default=0)
 
 def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def _table_exists(conn, table: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
 
 def _column_exists(conn, table: str, col: str) -> bool:
@@ -121,6 +138,8 @@ def apply_pending(conn) -> list:
         for guard_table, guard_col, sql in steps:
             if guard_col and _column_exists(conn, guard_table, guard_col):
                 continue  # already present — converge without erroring
+            if guard_col and not _table_exists(conn, guard_table):
+                continue  # target table absent (fresh SCHEMA will create it with the column)
             conn.execute(sql)
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations(version, applied_ts) VALUES (?,?)",

@@ -200,9 +200,12 @@ class TestSecureCookieFlag(unittest.TestCase):
 
     def test_e_secure_flag_on_https(self):
         srv, path, url = self._make_fresh_server()
-        self.addCleanup(srv.shutdown)
-        self.addCleanup(srv.server_close)
+        # addCleanup is LIFO — register so the ORDER of execution is:
+        # shutdown (stop serving) -> server_close (closes the sqlite conn) -> unlink.
+        # Unlinking before the conn closes locks the file on Windows (WinError 32).
         self.addCleanup(os.unlink, path)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
 
         _, _, set_cookie = _setup_admin(url, extra_headers={"X-Forwarded-Proto": "https"})
         self.assertIn("Secure", set_cookie,
@@ -210,9 +213,12 @@ class TestSecureCookieFlag(unittest.TestCase):
 
     def test_e_no_secure_flag_on_http(self):
         srv, path, url = self._make_fresh_server()
-        self.addCleanup(srv.shutdown)
-        self.addCleanup(srv.server_close)
+        # addCleanup is LIFO — register so the ORDER of execution is:
+        # shutdown (stop serving) -> server_close (closes the sqlite conn) -> unlink.
+        # Unlinking before the conn closes locks the file on Windows (WinError 32).
         self.addCleanup(os.unlink, path)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
 
         # No X-Forwarded-Proto header → defaults to http
         _, _, set_cookie = _setup_admin(url)

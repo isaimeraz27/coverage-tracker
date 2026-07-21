@@ -19,6 +19,7 @@ if not getattr(sys, "frozen", False):   # frozen exe already has shared/agent bu
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from shared import contracts as C  # noqa: E402
 from agent import capture as cap, redaction, buffer  # noqa: E402
+from agent import screenshot_capture as shots  # noqa: E402
 from agent.paths import data_path  # noqa: E402
 
 CFG = C.CONFIG_DEFAULTS
@@ -169,6 +170,8 @@ def run_agent(server_url: str, token: str, username: str,
     outbox = buffer.Outbox(data_path("agent_outbox.db"))  # absolute — logon task CWD is unwritable
     shipper = Shipper(server_url, token, username)
     seg = Segmenter(allow_full_url=full_url)
+    cap_runtime = shots.CaptureRuntime()   # smart-screenshot dwell/cooldown state (spec §2)
+    shot_backend = None                    # lazily created only if capture is enabled
     outbox.enqueue(C.to_wire(C.AttendanceEvent(ts=_iso(time.time()),
                                                subtype=C.AttendanceSubtype.LOGON.value)))
     last = time.time()
@@ -200,6 +203,32 @@ def run_agent(server_url: str, token: str, username: str,
                     last = time.time()
                     for ev in seg.feed(s, interval):
                         outbox.enqueue(ev)
+                    # Smart screenshots (spec §2): gated + best-effort. Only when the
+                    # dashboard has pushed an enabled `screenshots` block. A capture
+                    # failure must never kill the loop (own try/except below).
+                    sc_cfg = wh.get("screenshots")
+                    if sc_cfg and sc_cfg.get("enabled"):
+                        try:
+                            if shot_backend is None:
+                                from agent.screenshot import make_screenshot
+                                shot_backend = make_screenshot()
+                            s_idle = getattr(s, "idle_ms", 0) >= seg.gap_ms
+                            _, s_meeting = C.categorize(getattr(s, "process", None),
+                                                        getattr(s, "domain", None))
+                            out = shots.maybe_capture(
+                                runtime=cap_runtime, sc_cfg=sc_cfg,
+                                app=getattr(s, "process", None),
+                                domain=getattr(s, "domain", None),
+                                url=getattr(s, "url", None),
+                                idle=s_idle, is_meeting=s_meeting,
+                                screen_locked=False, paused=False,
+                                now=now, work_hours=wh, interval_s=interval,
+                                backend=shot_backend)
+                            if out is not None:
+                                outbox.enqueue(out.event)
+                                shipper.post_screenshot(out.image_id, out.blob)
+                        except Exception as e:   # capture never kills the loop
+                            log.warning("screenshot capture failed: %s", e)
             except Exception as e:           # one bad tick must never kill the agent
                 log.warning("capture tick failed: %s", e)
             ticks += 1

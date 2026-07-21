@@ -72,9 +72,30 @@ def _selftest():
     return 0
 
 
+def _selftest_screenshot():
+    """Grab one screenshot through the REAL pipeline and report — the Windows 'is capture
+    working?' check. Writes selftest.png in the CWD. Exits non-zero if no valid PNG."""
+    import json as _json
+    from agent import screenshot as ss
+    from agent.paths import AGENT_VERSION
+    frozen = "frozen exe" if getattr(sys, "frozen", False) else "source"
+    print(f"=== screenshot self-test (v{AGENT_VERSION}, {frozen}, {sys.platform}) ===")
+    rep = ss.run_selftest("selftest.png")
+    print(_json.dumps(rep, indent=2))
+    if rep.get("ok"):
+        print(f"\nOK — wrote {rep['out_path']} ({rep['png_bytes']} bytes, grab "
+              f"{rep['grab_ms']}ms + process {rep['process_ms']}ms). Open it to confirm the "
+              f"right screen, correct colors, and readable text.")
+        return 0
+    print(f"\nFAILED — no valid PNG produced: {rep.get('error')}")
+    return 1
+
+
 def main():
     if "--selftest" in sys.argv:
         sys.exit(_selftest())
+    if "--selftest-screenshot" in sys.argv:
+        sys.exit(_selftest_screenshot())
 
     cfg = _load_config()
     server = os.environ.get("TRACKER_SERVER") or cfg.get("server") or "http://127.0.0.1:8765"

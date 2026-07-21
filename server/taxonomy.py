@@ -81,6 +81,36 @@ def _conferencing(app, domain):
         dom == d or dom.endswith("." + d) for d in C.CONFERENCING_DOMAINS)
 
 
+def capture_rules(conn):
+    """Flat, pre-sorted capture-rule list for the agent: every enabled taxonomy_rule joined to
+    its category's capture_policy. Ordering mirrors db.taxonomy_rules (priority asc, then
+    specificity url_path>domain>app>title, then id) so FIRST match wins on the agent too.
+
+    Each entry: {"match_type", "pattern", "policy"} — match_type/pattern feed match_rule()
+    directly; policy is one of never|eligible|blur. Fail-closed: a rule whose sub_category has
+    no category row (LEFT JOIN → NULL) resolves to 'never'.
+    """
+    spec = ("CASE r.match_type WHEN 'url_path' THEN 0 WHEN 'domain' THEN 1 "
+            "WHEN 'app' THEN 2 ELSE 3 END")
+    rows = conn.execute(
+        "SELECT r.match_type AS match_type, r.pattern AS pattern, "
+        "COALESCE(c.capture_policy, 'never') AS policy "
+        "FROM taxonomy_rule r LEFT JOIN category c ON c.sub_category = r.sub_category "
+        f"WHERE r.enabled=1 ORDER BY r.priority ASC, {spec} ASC, r.id ASC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def resolve_capture_policy(app, domain, url, rules):
+    """Pure: return the capture_policy of the first matching rule, or 'never' if none match.
+
+    Fail-closed — an unknown/unmatched foreground is never eligible. DELEGATES to the shared
+    matcher in shared.contracts so the agent (which must not import server/) and the server
+    resolve capture policy with one identical implementation. `rules` is the list from
+    capture_rules(conn).
+    """
+    return C.resolve_capture_policy(app, domain, url, rules)
+
+
 def categorize_server(conn, rules, app, domain, url):
     """Resolve (sub_category, coarse_class, is_meeting) from the taxonomy rules.
 
