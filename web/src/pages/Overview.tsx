@@ -101,23 +101,25 @@ function Roster({ data }: { data: OverviewData }) {
           No activity for this day yet.
         </div>
       ) : (
-        <div className="border border-border rounded-[10px] overflow-hidden bg-surface">
-          <div className="grid grid-cols-[2fr_1.3fr_1.6fr_0.9fr_0.7fr] px-3.5 py-2 text-[11px] text-muted bg-bg border-b border-border">
-            <span>Person</span><span>Score</span><span>Where the time went</span><span>On-task</span><span className="text-right">Seen</span>
+        <>
+          <div className="border border-border rounded-[10px] overflow-hidden bg-surface">
+            <div className="grid grid-cols-[2fr_1.3fr_1.6fr_0.9fr_0.7fr] px-3.5 py-2 text-[11px] text-muted bg-bg border-b border-border">
+              <span>Person</span><span>Score</span><span>Where the time went</span><span>On-task</span><span className="text-right">Seen</span>
+            </div>
+            {all.map((c) => <Row key={c.uid} c={c} />)}
           </div>
-          {all.map((c) => <Row key={c.uid} c={c} />)}
-        </div>
-      )}
 
-      <div className="flex flex-wrap gap-4 mt-2.5 text-[11px] text-muted items-center">
-        <Legend c="#D4AF37" t="productive" />
-        <Legend c="#F4D77A" t="meeting" />
-        <Legend c="rgba(176,0,32,.55)" t="distracting" />
-        <Legend c="#cdcdcd" t="idle" />
-        <span className="ml-auto">
-          {coaching ? "Coaching view · compared to each person's own baseline" : "Evaluative view · calibrated roles vs target"}
-        </span>
-      </div>
+          <div className="flex flex-wrap gap-4 mt-2.5 text-[11px] text-muted items-center">
+            <Legend c="#D4AF37" t="productive" />
+            <Legend c="#F4D77A" t="meeting" />
+            <Legend c="rgba(176,0,32,.55)" t="distracting" />
+            <Legend c="#cdcdcd" t="idle" />
+            <span className="ml-auto">
+              {coaching ? "Coaching view · compared to each person's own baseline" : "Evaluative view · calibrated roles vs target"}
+            </span>
+          </div>
+        </>
+      )}
     </section>
   );
 }

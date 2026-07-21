@@ -4,7 +4,7 @@ import { api, Person, localDay } from "../lib/api";
 import { TopBar } from "../components/TopBar";
 import { ScoreDonut } from "../components/ScoreDonut";
 import { Avatar } from "../components/Avatar";
-import { daySummary, pct, hours } from "../lib/format";
+import { daySummary, pct, hours, prettyCategory } from "../lib/format";
 
 export function PersonPage() {
   const { uid } = useParams();
@@ -140,7 +140,6 @@ function WhereTime({ breakdown, onTask }: { breakdown: Person["breakdown"]; onTa
   // page looked empty until each category was clicked open).
   const [open, setOpen] = useState<Set<string>>(() => new Set(breakdown.map((c) => c.category)));
   useEffect(() => { setOpen(new Set(breakdown.map((c) => c.category))); }, [breakdown]);
-  const pretty = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
   const maxSecs = breakdown[0]?.secs || 1;
   return (
     <div className="card mt-4">
@@ -157,7 +156,7 @@ function WhereTime({ breakdown, onTask }: { breakdown: Person["breakdown"]; onTa
               <span className="text-muted w-3">{isOpen ? "▾" : "▸"}</span>
               <span className="h-2 w-2 rounded-full" style={{ background: on ? "#D4AF37" : "#cfcfcf" }} />
               <span className="flex-1">
-                {pretty(c.category)} <span className="text-muted">· {on ? "expected" : "not in role"}</span>
+                {prettyCategory(c.category)} <span className="text-muted">· {on ? "expected" : "not in role"}</span>
               </span>
               <span className="w-[120px]">
                 <span className="inline-block h-2 rounded" style={{ width: `${Math.min(100, (c.secs / maxSecs) * 100)}%`, background: on ? "#D4AF37" : "#cfcfcf" }} />

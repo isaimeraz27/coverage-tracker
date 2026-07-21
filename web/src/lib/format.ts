@@ -6,6 +6,11 @@ import type { Card, Person } from "./api";
 export const pct = (x: number): string => `${Math.round(x * 100)}%`;
 export const hours = (secs: number): string => `${(secs / 3600).toFixed(1)}h`;
 
+// Turn a snake_case category id into Title Case ("agency_management" → "Agency Management").
+// Shared so the day summary and the breakdown list render a category the same way.
+export const prettyCategory = (s: string): string =>
+  s.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+
 // Manager-facing names. Never surface the raw metric identifiers.
 export const LABELS = {
   adherence: "On-task",
@@ -27,7 +32,6 @@ function buckets(c: Card) {
   return {
     distractPct: b.distract / total,
     idlePct: b.idle / total,
-    onTaskPct: b.on_task / total,
   };
 }
 
@@ -54,7 +58,7 @@ export function daySummary(p: Person): string {
   if (ins.low_confidence)
     return `Only ${pct(ins.data_completeness)} of the work window was observed — not enough to evaluate.`;
   const top = p.breakdown[0];
-  const where = top ? top.category.replace(/_/g, " ") : "work";
+  const where = top ? prettyCategory(top.category) : "work";
   const dist = ins.distract_ratio >= 0.25 ? ` ${pct(ins.distract_ratio)} of the day was distracting.` : "";
   return `Mostly ${where} at ${pct(ins.adherence)} on-task.${dist}`;
 }
