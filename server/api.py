@@ -85,12 +85,28 @@ Invoke-WebRequest -Uri "$Server/download/agent.exe" -OutFile $Exe
 # config.json (next to the exe) carries the server URL + enrollment code the agent reads.
 # disclosure_version is included so the agent passes it on enroll, recording the ack.
 (@{ server = $Server; code = $Code; disclosure_version = $Disc.version } | ConvertTo-Json) | Set-Content -Path (Join-Path $Dir 'config.json')
-# Watchdog: relaunches the agent if it isn't running. Single-quoted here-string so
-# $env:LOCALAPPDATA is written literally and expands when the watchdog RUNS, not now.
+# Watchdog: relaunches the agent if it isn't running, OR if it's running but HUNG (its
+# heartbeat file has gone stale — Root Cause C: a frozen loop keeps Get-Process satisfied
+# forever). Single-quoted here-string so $env:LOCALAPPDATA is written literally and expands
+# when the watchdog RUNS, not now.
 $WatchdogPath = Join-Path $Dir 'watchdog.ps1'
 @'
-$Exe = Join-Path $env:LOCALAPPDATA 'CoverageAgent\coverage-agent.exe'
-if (-not (Get-Process -Name 'coverage-agent' -ErrorAction SilentlyContinue)) {
+$Dir = Join-Path $env:LOCALAPPDATA 'CoverageAgent'
+$Exe = Join-Path $Dir 'coverage-agent.exe'
+$Hb  = Join-Path $Dir 'agent_heartbeat'
+$proc = Get-Process -Name 'coverage-agent' -ErrorAction SilentlyContinue
+$stale = $false
+if ($proc) {
+    # Alive but frozen? Heartbeat older than 4 min means the loop stopped turning.
+    if ((-not (Test-Path $Hb)) -or ((New-TimeSpan -Start (Get-Item $Hb).LastWriteTime -End (Get-Date)).TotalMinutes -gt 4)) {
+        $stale = $true
+    }
+}
+if (-not $proc) {
+    Start-Process -FilePath $Exe -WindowStyle Hidden
+} elseif ($stale) {
+    $proc | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
     Start-Process -FilePath $Exe -WindowStyle Hidden
 }
 '@ | Set-Content -Path $WatchdogPath -Encoding ASCII

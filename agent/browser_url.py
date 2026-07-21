@@ -16,9 +16,36 @@ forces it on. See docs/WINDOWS_TEST.md.
 from __future__ import annotations
 
 import logging
-from typing import Optional
+import threading
+from typing import Optional, Callable
 
 log = logging.getLogger("agent.browser_url")
+
+# Hard ceiling for a single URL read. UIA is a synchronous cross-process COM call into the
+# foreground browser's accessibility provider; a wedged tab can block forever. We run it on a
+# throwaway worker thread and abandon it if it overruns — the agent loop must never freeze on
+# a browser (Root Cause C). A healthy omnibox read is a few ms; 0.4s is generous headroom.
+URL_READ_TIMEOUT_S = 0.4
+
+
+def read_with_timeout(fn: "Callable[[], Optional[str]]", timeout_s: float = URL_READ_TIMEOUT_S):
+    """Run `fn` on a daemon worker thread; return its result, or None if it raises or exceeds
+    `timeout_s`. On timeout the worker is abandoned (a hung COM call can't be force-killed in
+    Python) but the caller returns immediately — the daemon dies with the process."""
+    box: dict = {}
+
+    def _run():
+        try:
+            box["v"] = fn()
+        except BaseException as e:            # COM errors, anything — never propagate
+            box["e"] = e
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    t.join(timeout_s)
+    if t.is_alive() or "e" in box:
+        return None                           # timed out or raised — abandon
+    return box.get("v")
 
 # UI Automation control type id for Edit (the omnibox is an Edit control)
 _UIA_EDIT = 50004
@@ -44,6 +71,7 @@ class UrlReader:
     def __init__(self):
         self._uia = None
         self._ok = True   # flips False permanently if COM is unavailable, so we stop trying
+        self._skip_until = 0.0   # after a read timeout, skip reads briefly (avoid thread pileup)
         self._init_uia()
 
     def _init_uia(self):
@@ -73,18 +101,28 @@ class UrlReader:
         return self._ok and self._uia is not None
 
     def read(self, hwnd) -> Optional[str]:
-        """Return the active tab's URL for a browser window, or None on any failure."""
+        """Return the active tab's URL for a browser window, or None on any failure.
+        The COM work runs under a hard timeout so a wedged tab can never freeze the agent
+        (Root Cause C). After a timeout we cool down for a few seconds so we don't spawn a
+        fresh worker thread every poll while the tab stays stuck."""
+        import time as _t
         if not self.available or not hwnd:
             return None
-        try:
+        if _t.monotonic() < self._skip_until:
+            return None                          # cooling down from a recent timeout
+
+        def _work():
             element = self._uia.ElementFromHandle(hwnd)
             if not element:
                 return None
-            url = self._find_omnibox_value(element)
-            return self._normalize(url)
-        except Exception as e:
-            log.debug("url read failed: %s", e)
-            return None
+            return self._normalize(self._find_omnibox_value(element))
+
+        t0 = _t.monotonic()
+        result = read_with_timeout(_work)
+        if result is None and (_t.monotonic() - t0) >= URL_READ_TIMEOUT_S:
+            self._skip_until = _t.monotonic() + 5.0   # timed out → back off 5s
+            log.debug("url read timed out; backing off")
+        return result
 
     def _find_omnibox_value(self, root) -> Optional[str]:
         """Find the address-bar Edit control and read its value (the URL)."""

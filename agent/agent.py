@@ -141,6 +141,21 @@ DEFAULT_WH = {"work_start": 8, "work_end": 18, "work_days": [0, 1, 2, 3, 4], "po
 # data land during steady work. The server's rollup sums the chunks, so granularity is fine.
 SEGMENT_CHECKPOINT_S = 60
 
+# Liveness heartbeat: the run loop touches this file every iteration. The watchdog treats a
+# stale heartbeat (older than its threshold) as a hung agent and force-restarts it, even
+# though the process is technically alive (Root Cause C). Kept next to the exe/config.
+HEARTBEAT_FILE = "agent_heartbeat"
+
+
+def touch_heartbeat() -> None:
+    """Update the heartbeat file's mtime. Best-effort — a failure here must never break the
+    loop, so it swallows everything."""
+    try:
+        with open(data_path(HEARTBEAT_FILE), "w") as f:
+            f.write(str(int(time.time())))
+    except Exception:
+        pass
+
 
 def within_work_hours(now: dt.datetime, wh: dict) -> bool:
     """Honor the dashboard-set tracking window — day-of-week + start/end hour."""
@@ -178,6 +193,10 @@ def run_agent(server_url: str, token: str, username: str,
     print(f"agent running for {username} -> {server_url}  (hours {wh['work_start']}:00–{wh['work_end']}:00)")
     try:
         while True:
+            # Liveness heartbeat FIRST, every iteration (incl. outside work hours) — proves the
+            # loop is actually turning. The watchdog restarts the agent if this file goes stale
+            # even though the process is alive, catching a HUNG agent (Root Cause C).
+            touch_heartbeat()
             now = dt.datetime.now()
             if time.time() - last_cfg > 600:           # refresh work-hours every 10 min
                 try:
