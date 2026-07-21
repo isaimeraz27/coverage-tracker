@@ -57,7 +57,8 @@ export function PersonPage() {
         <Warn>This day <b>needs human context</b> — e.g. an offsite or phone meeting can read as idle. Ask before concluding.</Warn>
       )}
 
-      {/* Timeline: Task 10. Breakdown + details: Task 11. */}
+      {data.timeline.hours.length > 0 && <HourlyTimeline tl={data.timeline} />}
+      {/* Breakdown + details: Task 11. */}
       {!coaching && (
         <div className="text-[13px] mb-2">
           Target {Math.round(ins.target ?? 0)} ·{" "}
@@ -81,4 +82,53 @@ function Frame({ children, mode }: { children: React.ReactNode; mode?: Person["i
 
 function Warn({ children }: { children: React.ReactNode }) {
   return <div className="bg-gold-l/20 border border-gold rounded px-4 py-2 my-3 text-[13px]">{children}</div>;
+}
+
+const TL_COLORS = {
+  productive: "#D4AF37",
+  meeting: "#F4D77A",
+  distracting: "rgba(176,0,32,.55)",
+  idle: "#cdcdcd",
+} as const;
+
+function HourlyTimeline({ tl }: { tl: Person["timeline"] }) {
+  const ampm = (n: number) => (n === 0 ? "12a" : n < 12 ? `${n}a` : n === 12 ? "12p" : `${n - 12}p`);
+  const max = 3600;
+  const seg = (s: number, c: string, key: string) =>
+    s > 0 ? <div key={key} style={{ height: `${(s / max) * 100}%`, background: c }} /> : null;
+  return (
+    <div className="card mt-4">
+      <h3 className="font-serif font-semibold mb-2">Activity by hour</h3>
+      <div className="flex items-end gap-1 h-28">
+        {tl.hours.map((hr) => {
+          const total = hr.productive_s + hr.meeting_s + hr.distracting_s + hr.idle_s;
+          return (
+            <div key={hr.hour} className="flex-1 flex flex-col items-center justify-end h-full">
+              <div className="w-full flex flex-col-reverse rounded-sm overflow-hidden bg-[#f4f4f4] h-full" title={`${ampm(hr.hour)} — ${Math.round(total / 60)}m active`}>
+                {seg(hr.productive_s, TL_COLORS.productive, "p")}
+                {seg(hr.meeting_s, TL_COLORS.meeting, "m")}
+                {seg(hr.distracting_s, TL_COLORS.distracting, "d")}
+                {seg(hr.idle_s, TL_COLORS.idle, "i")}
+              </div>
+              <span className="text-[10px] text-muted mt-1">{ampm(hr.hour)}</span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex gap-3 mt-2 text-[11px] text-muted">
+        <TLegend c={TL_COLORS.productive} t="productive" />
+        <TLegend c={TL_COLORS.meeting} t="meeting" />
+        <TLegend c={TL_COLORS.distracting} t="distracting" />
+        <TLegend c={TL_COLORS.idle} t="idle" />
+      </div>
+    </div>
+  );
+}
+
+function TLegend({ c, t }: { c: string; t: string }) {
+  return (
+    <span className="flex items-center gap-1">
+      <span className="h-2 w-2 rounded-full" style={{ background: c }} /> {t}
+    </span>
+  );
 }
