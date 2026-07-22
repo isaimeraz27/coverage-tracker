@@ -990,6 +990,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 pass
         return {
+            "now": self._live_now(usr["id"]),
             "uid": usr["id"], "day": day, "name": usr["display_name"] or usr["username"],
             "role": usr["role"], "score": ins.score,
             # verdict-bearing fields come ONLY from present_insight (None in coaching mode)
@@ -1003,6 +1004,32 @@ class Handler(BaseHTTPRequestHandler):
             "buckets": {"on_task": L.on_task_active_s, "meeting": L.meeting_s,
                         "neutral": L.other_active_s, "distract": L.distract_active_s,
                         "idle": L.idle_short_s + L.idle_long_s},
+        }
+
+    def _live_now(self, uid):
+        """The 'what are they doing right now' snapshot for the roster: the most recent
+        activity_event for this user, with how fresh it is. app/domain only (no title/url) —
+        a glance at current focus, not keystroke-level detail. `fresh` is True when the last
+        event is within ~2 ship cycles (agent ships ~every 60s, so <=150s = 'live now').
+        Returns None if the user has never reported."""
+        r = self.conn.execute(
+            "SELECT ts_norm, app, domain, state FROM activity_event WHERE user_fk=? "
+            "ORDER BY ts_norm DESC, id DESC LIMIT 1", (uid,)).fetchone()
+        if not r:
+            return None
+        secs = None
+        try:
+            ts = dt.datetime.fromisoformat(r["ts_norm"])
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=dt.timezone.utc)
+            secs = (dt.datetime.now(dt.timezone.utc) - ts).total_seconds()
+        except (ValueError, TypeError):
+            pass
+        return {
+            "app": r["app"], "domain": r["domain"],
+            "idle": r["state"] == C.ActivityState.IDLE.value,
+            "secs_ago": round(secs) if secs is not None else None,
+            "fresh": secs is not None and secs <= 150,
         }
 
     def _persistence(self, uid, day):

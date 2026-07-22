@@ -70,6 +70,14 @@ export interface Card {
   flags: Flag[];
   buckets: { on_task: number; meeting: number; neutral: number; distract: number; idle: number };
   top?: { sub: string; secs: number }[];
+  // Live "what are they doing right now" snapshot (latest event). null if never reported.
+  now?: {
+    app: string | null;
+    domain: string | null;
+    idle: boolean;
+    secs_ago: number | null;
+    fresh: boolean; // last event within ~2 ship cycles → treat as live
+  } | null;
 }
 
 export interface TeamRollup {

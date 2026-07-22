@@ -103,8 +103,8 @@ function Roster({ data }: { data: OverviewData }) {
       ) : (
         <>
           <div className="border border-border rounded-[10px] overflow-hidden bg-surface">
-            <div className="grid grid-cols-[2fr_1.3fr_1.6fr_0.9fr_0.7fr] px-3.5 py-2 text-[11px] text-muted bg-bg border-b border-border">
-              <span>Person</span><span>Score</span><span>Where the time went</span><span>On-task</span><span className="text-right">Seen</span>
+            <div className="grid grid-cols-[1.6fr_0.8fr_1.3fr_1.5fr_0.7fr_0.6fr] px-3.5 py-2 text-[11px] text-muted bg-bg border-b border-border">
+              <span>Person</span><span>Score</span><span>Where the time went</span><span>Now</span><span>On-task</span><span className="text-right">Seen</span>
             </div>
             {all.map((c) => <Row key={c.uid} c={c} />)}
           </div>
@@ -130,7 +130,7 @@ function Row({ c }: { c: Card }) {
   return (
     <Link
       to={`/person/${c.uid}?day=${encodeURIComponent(c.day)}`}
-      className={`grid grid-cols-[2fr_1.3fr_1.6fr_0.9fr_0.7fr] items-center px-3.5 py-2.5 border-b border-border last:border-0 no-underline text-ink hover:bg-bg ${
+      className={`grid grid-cols-[1.6fr_0.8fr_1.3fr_1.5fr_0.7fr_0.6fr] items-center px-3.5 py-2.5 border-b border-border last:border-0 no-underline text-ink hover:bg-bg ${
         attention ? "border-l-[3px] border-l-danger" : ""
       } ${c.low_conf ? "opacity-60" : ""}`}
     >
@@ -164,9 +164,38 @@ function Row({ c }: { c: Card }) {
           </>
         )}
       </div>
+      <NowCell now={c.now} />
       <div className="text-[13px]">{c.low_conf ? "—" : pct(c.adherence)}</div>
       <div className={`text-right text-[11.5px] ${c.active ? "text-good" : "text-muted"}`}>{seenLabel(c)}</div>
     </Link>
+  );
+}
+
+// Live "right now" cell: current app · site, with a green dot when the last event is fresh
+// (within ~2 ship cycles) and active. Shows "idle" when the latest sample was idle, and a
+// muted "offline · Nm ago" when the agent hasn't reported recently.
+function NowCell({ now }: { now?: Card["now"] }) {
+  if (!now) return <div className="text-[11px] text-muted">—</div>;
+  const ago =
+    now.secs_ago == null ? "" : now.secs_ago < 90 ? "now" : now.secs_ago < 5400 ? `${Math.round(now.secs_ago / 60)}m ago` : `${(now.secs_ago / 3600).toFixed(1)}h ago`;
+  // Not fresh → agent hasn't shipped in a while; show offline rather than stale activity.
+  if (!now.fresh) {
+    return <div className="text-[11px] text-muted truncate" title={`last event ${ago}`}>offline · {ago}</div>;
+  }
+  const where = now.domain || now.app || "—";
+  if (now.idle) {
+    return (
+      <div className="flex items-center gap-1.5 text-[11.5px] text-muted min-w-0" title={`idle on ${where}`}>
+        <span className="h-1.5 w-1.5 rounded-full bg-[#cdcdcd] shrink-0" />
+        <span className="truncate">idle · {where}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-1.5 text-[11.5px] min-w-0" title={`${now.app || ""} · ${where}`}>
+      <span className="h-1.5 w-1.5 rounded-full bg-good shrink-0 animate-pulse" />
+      <span className="truncate">{where}</span>
+    </div>
   );
 }
 
