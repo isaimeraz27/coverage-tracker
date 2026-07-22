@@ -4,7 +4,10 @@
 import type { Card, Person } from "./api";
 
 export const pct = (x: number): string => `${Math.round(x * 100)}%`;
-export const hours = (secs: number): string => `${(secs / 3600).toFixed(1)}h`;
+// Durations read as minutes under an hour ("18m", "6m") and switch to hours at 1h+
+// ("1.5h") — "0.3h" for 18 minutes was confusing. 0 → "0m"; sub-hour rounds to whole minutes.
+export const hours = (secs: number): string =>
+  secs < 3600 ? `${Math.round(secs / 60)}m` : `${(secs / 3600).toFixed(1)}h`;
 
 // Turn a snake_case category id into Title Case ("agency_management" → "Agency Management").
 // Shared so the day summary and the breakdown list render a category the same way.

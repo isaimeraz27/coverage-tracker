@@ -5,8 +5,12 @@ import { pct, hours, reasonLine, seenLabel, rosterSortKey } from "./format.compi
 
 assert.equal(pct(0.83), "83%");
 assert.equal(pct(0.666), "67%");
-assert.equal(hours(5400), "1.5h");
-assert.equal(hours(0), "0.0h");
+assert.equal(hours(5400), "1.5h");   // >= 1h → hours with one decimal
+assert.equal(hours(3600), "1.0h");   // exactly 1h → hours
+assert.equal(hours(1080), "18m");    // 18 min → minutes, not "0.3h"
+assert.equal(hours(360), "6m");      // 6 min → minutes, not "0.1h"
+assert.equal(hours(3599), "60m");    // just under an hour still reads in minutes
+assert.equal(hours(0), "0m");        // zero → "0m"
 
 const base = {
   uid: 1, day: "2026-07-21", name: "X", role: "CSR", score: 80, mode: "coaching",
