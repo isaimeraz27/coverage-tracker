@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, Category, WorkflowTemplate } from "../../lib/api";
-import { Masthead } from "../../components/Masthead";
+import { TopBar } from "../../components/TopBar";
 
 export function WorkflowTemplates() {
   const [templates, setTemplates] = useState<WorkflowTemplate[]>([]);
@@ -16,9 +16,9 @@ export function WorkflowTemplates() {
   }, []);
 
   return (
-    <div className="min-h-screen">
-      <Masthead title="Workflows" />
-      <div className="max-w-[900px] mx-auto px-6 py-5">
+    <>
+      <TopBar title="Workflows" />
+      <div className="max-w-[1000px] mx-auto px-6 py-5">
         <h1 className="font-serif text-2xl font-bold mb-1">Workflow templates</h1>
         <p className="text-muted text-[13px] mb-4">
           Define what a task looks like — e.g. a <b>new-business quote</b> touches{" "}
@@ -46,7 +46,7 @@ export function WorkflowTemplates() {
           {templates.length === 0 && <p className="text-muted text-[13px]">No templates yet.</p>}
         </div>
       </div>
-    </div>
+    </>
   );
 }
 

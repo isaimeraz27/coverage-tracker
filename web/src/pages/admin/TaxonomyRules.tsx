@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, Category, TaxonomyRule, TaxonomyTestResult } from "../../lib/api";
-import { Masthead } from "../../components/Masthead";
+import { TopBar } from "../../components/TopBar";
 
 const MATCH_TYPES = ["app", "domain", "url_path", "title"] as const;
 
@@ -17,9 +17,9 @@ export function TaxonomyRules() {
   }, []);
 
   return (
-    <div className="min-h-screen">
-      <Masthead title="Taxonomy" />
-      <div className="max-w-[940px] mx-auto px-6 py-5">
+    <>
+      <TopBar title="Taxonomy" />
+      <div className="max-w-[1000px] mx-auto px-6 py-5">
         <h1 className="font-serif text-2xl font-bold mb-1">Activity taxonomy</h1>
         <p className="text-muted text-[13px] mb-4">
           Map your agency's apps, carrier portals, raters, AMS, and dialer to categories. Rules
@@ -52,7 +52,7 @@ export function TaxonomyRules() {
           ))}
         </div>
       </div>
-    </div>
+    </>
   );
 }
 

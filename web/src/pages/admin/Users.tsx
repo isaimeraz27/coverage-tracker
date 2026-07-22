@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, Role, UserRow } from "../../lib/api";
-import { Masthead } from "../../components/Masthead";
+import { TopBar } from "../../components/TopBar";
 
 export function Users() {
   const [users, setUsers] = useState<UserRow[]>([]);
@@ -20,9 +20,9 @@ export function Users() {
   }
 
   return (
-    <div className="min-h-screen">
-      <Masthead title="People" />
-      <div className="max-w-[900px] mx-auto px-6 py-5">
+    <>
+      <TopBar title="People" />
+      <div className="max-w-[1000px] mx-auto px-6 py-5">
         <h1 className="font-serif text-2xl font-bold mb-1">People</h1>
         <p className="text-muted text-[13px] mb-4">
           People appear automatically when their agent first sends data. Set a display name and role
@@ -62,6 +62,6 @@ export function Users() {
           ))}
         </div>
       </div>
-    </div>
+    </>
   );
 }

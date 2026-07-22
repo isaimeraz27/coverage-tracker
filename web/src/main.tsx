@@ -15,6 +15,7 @@ import { Machines } from "./pages/admin/Machines";
 import { TaxonomyRules } from "./pages/admin/TaxonomyRules";
 import { WorkflowTemplates } from "./pages/admin/WorkflowTemplates";
 import { EmployeeSetup } from "./pages/EmployeeSetup";
+import { AppShell } from "./components/AppShell";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
@@ -24,15 +25,19 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <Route path="/login" element={<Login />} />
           <Route path="/setup-admin" element={<SetupAdmin />} />
           <Route path="/setup" element={<EmployeeSetup />} />
-          <Route path="/" element={<RequireAuth><Overview /></RequireAuth>} />
-          <Route path="/person/:uid" element={<RequireAuth><PersonPage /></RequireAuth>} />
-          <Route path="/settings" element={<RequireAuth admin><Settings /></RequireAuth>} />
-          <Route path="/admin/roles" element={<RequireAuth admin><Roles /></RequireAuth>} />
-          <Route path="/admin/users" element={<RequireAuth admin><Users /></RequireAuth>} />
-          <Route path="/admin/managers" element={<RequireAuth admin><Managers /></RequireAuth>} />
-          <Route path="/admin/machines" element={<RequireAuth admin><Machines /></RequireAuth>} />
-          <Route path="/admin/taxonomy-rules" element={<RequireAuth admin><TaxonomyRules /></RequireAuth>} />
-          <Route path="/admin/workflow-templates" element={<RequireAuth admin><WorkflowTemplates /></RequireAuth>} />
+          <Route element={<RequireAuth><AppShell /></RequireAuth>}>
+            <Route path="/" element={<Overview />} />
+            <Route path="/person/:uid" element={<PersonPage />} />
+          </Route>
+          <Route element={<RequireAuth admin><AppShell /></RequireAuth>}>
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/admin/roles" element={<Roles />} />
+            <Route path="/admin/users" element={<Users />} />
+            <Route path="/admin/managers" element={<Managers />} />
+            <Route path="/admin/machines" element={<Machines />} />
+            <Route path="/admin/taxonomy-rules" element={<TaxonomyRules />} />
+            <Route path="/admin/workflow-templates" element={<WorkflowTemplates />} />
+          </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>

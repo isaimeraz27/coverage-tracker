@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, Category, Role } from "../../lib/api";
-import { Masthead } from "../../components/Masthead";
+import { TopBar } from "../../components/TopBar";
 
 export function Roles() {
   const [roles, setRoles] = useState<Role[]>([]);
@@ -23,9 +23,9 @@ export function Roles() {
   }
 
   return (
-    <div className="min-h-screen">
-      <Masthead title="Roles" />
-      <div className="max-w-[900px] mx-auto px-6 py-5">
+    <>
+      <TopBar title="Roles" />
+      <div className="max-w-[1000px] mx-auto px-6 py-5">
         <h1 className="font-serif text-2xl font-bold mb-1">Roles &amp; calibration</h1>
         <p className="text-muted text-[13px] mb-4">
           Pick the categories that count as on-task for each role. Setting a <b>target score</b>{" "}
@@ -52,7 +52,7 @@ export function Roles() {
           {roles.length === 0 && <p className="text-muted text-[13px]">No roles yet.</p>}
         </div>
       </div>
-    </div>
+    </>
   );
 }
 

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, Card, Overview as OverviewData, localDay, shiftLocalDay } from "../lib/api";
-import { Masthead } from "../components/Masthead";
-import { ScoreDonut } from "../components/ScoreDonut";
+import { api, Overview as OverviewData, Card, localDay, shiftLocalDay } from "../lib/api";
+import { TopBar } from "../components/TopBar";
+import { KpiTile } from "../components/KpiTile";
+import { Avatar } from "../components/Avatar";
+import { DayBar } from "../components/DayBar";
+import { Delta } from "../components/Delta";
+import { reasonLine, seenLabel, rosterSortKey, pct } from "../lib/format";
 
-const today = () => localDay();           // LOCAL date, not UTC (see api.localDay)
-const shiftDay = shiftLocalDay;
+const today = () => localDay();
 
 export function Overview() {
   const [day, setDay] = useState(today());
@@ -23,148 +26,154 @@ export function Overview() {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 20000); // live-ish refresh, mirrors the old 20s poll
+    const t = setInterval(load, 20000);
     return () => clearInterval(t);
   }, [load]);
 
   const mode = data?.team.mode;
-  const coaching = mode === "coaching";
+
+  const dayNav = (
+    <div className="flex items-center gap-1.5 text-[13px] text-muted">
+      <button className="hover:text-ink" onClick={() => setDay(shiftLocalDay(day, -1))} aria-label="previous day">‹</button>
+      <span className="text-ink font-medium">{day}</span>
+      <button
+        className="hover:text-ink disabled:opacity-30"
+        onClick={() => setDay(shiftLocalDay(day, 1))}
+        disabled={day >= today()}
+        aria-label="next day"
+      >›</button>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen">
-      <Masthead title="The Floor" mode={mode} right={<span className="live-dot" />} />
-      <div className="max-w-[1100px] mx-auto px-6 py-5">
-        {/* day nav */}
-        <div className="flex items-center gap-3 mb-4">
-          <button className="text-gold font-semibold" onClick={() => setDay(shiftDay(day, -1))}>
-            ‹ prev
-          </button>
-          <span className="font-serif text-lg">{day}</span>
-          <button
-            className="text-gold font-semibold disabled:opacity-30"
-            onClick={() => setDay(shiftDay(day, 1))}
-            disabled={day >= today()}
-          >
-            next ›
-          </button>
-        </div>
-
+    <>
+      <TopBar title="The floor" mode={mode} right={<div className="flex items-center gap-4">{dayNav}<span className="live-dot" title="live" /></div>} />
+      <div className="px-5 py-4 max-w-[1040px]">
         {err && <div className="text-danger mb-4">{err}</div>}
-        {data && <TeamStrip data={data} />}
+        {!data && !err && <div className="text-muted">Loading…</div>}
+        {data && <Hero data={data} />}
+        {data && <Tiles data={data} />}
+        {data && <Roster data={data} />}
+      </div>
+    </>
+  );
+}
 
-        {/* coaching banner */}
-        <div className="bg-gold-l/20 border border-gold rounded px-4 py-2 my-4 text-[13px]">
-          {coaching ? (
-            <>
-              <b>Coaching view.</b> People are compared to their own recent baseline — these are
-              conversation starters, not verdicts. Check confidence and context before acting.
-            </>
-          ) : (
-            <>
-              <b>Evaluative view.</b> Calibrated roles are compared to their target. Uncalibrated
-              roles still show as coaching. Metrics still need human context.
-            </>
-          )}
-        </div>
-
-        {data && (
-          <div className="grid gap-6">
-            <Lane
-              title={coaching ? "Worth a check-in" : "Needs a look"}
-              hint={
-                coaching
-                  ? "Something moved or a compound signal fired — go ask, don't conclude."
-                  : "A compound signal fired (distraction + idle + persistence)."
-              }
-              cards={data.lanes.needs}
-            />
-            <Lane title="On track" hint="Steady against their own pattern." cards={data.lanes.ontrack} />
-            <Lane
-              title="Not enough signal"
-              hint="Too little observed time to evaluate — not for evaluation."
-              cards={data.lanes.lowconf}
-            />
-          </div>
-        )}
+function Hero({ data }: { data: OverviewData }) {
+  const t = data.team;
+  return (
+    <div className="mb-4">
+      <div className="text-[12px] text-muted mb-0.5">Team on-task now</div>
+      <span className="text-[34px] font-serif font-bold text-ink leading-none">{Math.round(t.on_task_pct)}%</span>
+      <div className="text-[12px] text-muted mt-1">
+        {t.n_active} of {t.n_total} people active
       </div>
     </div>
   );
 }
 
-function TeamStrip({ data }: { data: OverviewData }) {
+function Tiles({ data }: { data: OverviewData }) {
   const t = data.team;
   return (
-    <div className="grid grid-cols-4 gap-3">
-      <Kpi label="On-task (avg)" value={`${Math.round(t.on_task_pct)}%`} />
-      <Kpi label={t.mode === "coaching" ? "Check-ins" : "Below"} value={String(t.n_needs)} />
-      <Kpi label="On track" value={String(t.n_ontrack)} />
-      <Kpi label="Avg confidence" value={`${Math.round(t.conf * 100)}%`} />
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+      <KpiTile label="On-task avg" value={`${Math.round(t.on_task_pct)}%`} sub="team average" />
+      <KpiTile label="Active now" value={String(t.n_active)} sub={`of ${t.n_total} enrolled`} />
+      <KpiTile label="Worth a check-in" value={String(t.n_needs)} sub="see top of list" tone={t.n_needs > 0 ? "danger" : undefined} />
+      <KpiTile label="Avg confidence" value={`${Math.round(t.conf * 100)}%`} sub={t.conf >= 0.7 ? "good coverage" : "thin coverage"} />
     </div>
   );
 }
 
-function Kpi({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="card">
-      <div className="font-serif text-[22px] font-bold">{value}</div>
-      <div className="text-muted text-[11px] uppercase tracking-wide">{label}</div>
-    </div>
+function Roster({ data }: { data: OverviewData }) {
+  const all: Card[] = [...data.lanes.needs, ...data.lanes.ontrack, ...data.lanes.lowconf].sort(
+    (a, b) => rosterSortKey(a) - rosterSortKey(b)
   );
-}
-
-function Lane({ title, hint, cards }: { title: string; hint: string; cards: Card[] }) {
+  const coaching = data.team.mode === "coaching";
   return (
     <section>
-      <h2 className="font-serif font-semibold text-base mb-0.5">{title}</h2>
-      <p className="text-muted text-[12px] mb-3">{hint}</p>
-      {cards.length === 0 ? (
-        <p className="text-muted text-[13px]">— none —</p>
-      ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-          {cards.map((c) => (
-            <Orb key={c.uid} c={c} />
-          ))}
+      <div className="flex items-center gap-2 mb-2">
+        <span className="text-[15px] font-medium">People</span>
+        <span className="text-[12px] text-muted">sorted by who to look at first</span>
+      </div>
+
+      {all.length === 0 ? (
+        <div className="border border-border rounded-[10px] bg-surface px-4 py-10 text-center text-muted text-[13px]">
+          No activity for this day yet.
         </div>
+      ) : (
+        <>
+          <div className="border border-border rounded-[10px] overflow-hidden bg-surface">
+            <div className="grid grid-cols-[2fr_1.3fr_1.6fr_0.9fr_0.7fr] px-3.5 py-2 text-[11px] text-muted bg-bg border-b border-border">
+              <span>Person</span><span>Score</span><span>Where the time went</span><span>On-task</span><span className="text-right">Seen</span>
+            </div>
+            {all.map((c) => <Row key={c.uid} c={c} />)}
+          </div>
+
+          <div className="flex flex-wrap gap-4 mt-2.5 text-[11px] text-muted items-center">
+            <Legend c="#D4AF37" t="productive" />
+            <Legend c="#F4D77A" t="meeting" />
+            <Legend c="rgba(176,0,32,.55)" t="distracting" />
+            <Legend c="#cdcdcd" t="idle" />
+            <span className="ml-auto">
+              {coaching ? "Coaching view · compared to each person's own baseline" : "Evaluative view · calibrated roles vs target"}
+            </span>
+          </div>
+        </>
       )}
     </section>
   );
 }
 
-function Orb({ c }: { c: Card }) {
+function Row({ c }: { c: Card }) {
+  const attention = c.persist || c.attention;
+  const trend = c.coaching?.trend ?? 0;
   return (
     <Link
       to={`/person/${c.uid}?day=${encodeURIComponent(c.day)}`}
-      className={`card no-underline text-ink flex gap-3 items-center hover:shadow ${
-        c.persist ? "border-danger" : ""
-      }`}
+      className={`grid grid-cols-[2fr_1.3fr_1.6fr_0.9fr_0.7fr] items-center px-3.5 py-2.5 border-b border-border last:border-0 no-underline text-ink hover:bg-bg ${
+        attention ? "border-l-[3px] border-l-danger" : ""
+      } ${c.low_conf ? "opacity-60" : ""}`}
     >
-      <ScoreDonut
-        score={c.score}
-        target={c.target}
-        verdict={c.verdict}
-        trend={c.coaching?.trend ?? null}
-        dim={c.low_conf}
-      />
-      <div className="min-w-0">
-        <div className="font-serif font-bold text-[16px] flex items-center gap-2">
-          {c.name}
-          {c.active && <span className="live-dot" title="active" />}
+      <div className="flex items-center gap-2.5">
+        <Avatar name={c.name} />
+        <div className="min-w-0">
+          <div className="text-[13.5px] font-medium flex items-center gap-1.5">
+            {c.name}
+            {c.active && <span className="h-1.5 w-1.5 rounded-full bg-good inline-block" title="active" />}
+          </div>
+          <div className="text-[11px] text-muted">{c.role || "no role"}</div>
         </div>
-        <div className="text-muted text-[12px]">{c.role || "no role"}</div>
-        <Caption c={c} />
       </div>
+      <div className="flex items-center gap-1.5">
+        {c.low_conf ? (
+          <span className="text-[14px] font-medium text-muted">—</span>
+        ) : (
+          <>
+            <span className={`text-[14px] font-medium ${c.verdict === "fail" ? "text-danger" : ""}`}>{Math.round(c.score)}</span>
+            <Delta value={trend} />
+          </>
+        )}
+      </div>
+      <div className="pr-2">
+        {c.low_conf ? (
+          <span className="text-[11px] text-muted">{reasonLine(c)}</span>
+        ) : (
+          <>
+            <DayBar buckets={c.buckets} width="96%" />
+            <div className="text-[10.5px] text-muted mt-1 truncate">{reasonLine(c)}</div>
+          </>
+        )}
+      </div>
+      <div className="text-[13px]">{c.low_conf ? "—" : pct(c.adherence)}</div>
+      <div className={`text-right text-[11.5px] ${c.active ? "text-good" : "text-muted"}`}>{seenLabel(c)}</div>
     </Link>
   );
 }
 
-function Caption({ c }: { c: Card }) {
-  if (c.low_conf)
-    return <div className="text-[12px] text-muted mt-1">insufficient data — not for evaluation</div>;
-  if (c.coaching?.attention_framing)
-    return <div className="text-[12px] font-semibold mt-1">{c.coaching.attention_framing}</div>;
-  const pos = c.flags.find((f) => f.positive);
-  if (pos) return <div className="text-[12px] text-good mt-1">{pos.message}</div>;
-  const bad = c.flags.find((f) => f.severity === "high" || f.severity === "med");
-  if (bad) return <div className="text-[12px] text-muted mt-1">{bad.message}</div>;
-  return <div className="text-[12px] text-muted mt-1">on task</div>;
+function Legend({ c, t }: { c: string; t: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="h-2 w-2 rounded-[2px]" style={{ background: c }} /> {t}
+    </span>
+  );
 }
