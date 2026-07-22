@@ -9,6 +9,9 @@ const ICONS: Record<string, JSX.Element> = {
   people: <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />,
   roles: <path d="M12 2l3 7h7l-5.5 4 2 7L12 17l-6.5 5 2-7L2 9h7z" />,
   machines: <path d="M2 3h20v14H2zM8 21h8M12 17v4" />,
+  taxonomy: <path d="M3 6h18M7 12h14M11 18h10M3 12h.01M7 18h.01" />,
+  workflows: <path d="M4 4h6v6H4zM14 14h6v6h-6zM10 7h4a2 2 0 0 1 2 2v5" />,
+  managers: <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6" />,
   settings: <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />,
 };
 
@@ -16,6 +19,9 @@ const ITEMS: Item[] = [
   { to: "/", label: "The floor", icon: "floor" },
   { to: "/admin/users", label: "People", icon: "people", admin: true },
   { to: "/admin/roles", label: "Roles", icon: "roles", admin: true },
+  { to: "/admin/taxonomy-rules", label: "Taxonomy", icon: "taxonomy", admin: true },
+  { to: "/admin/workflow-templates", label: "Workflows", icon: "workflows", admin: true },
+  { to: "/admin/managers", label: "Managers", icon: "managers", admin: true },
   { to: "/admin/machines", label: "Machines", icon: "machines", admin: true },
   { to: "/settings", label: "Settings", icon: "settings", admin: true },
 ];
